@@ -16,14 +16,12 @@ AI chat sandbox ──HTTPS──▶ Cloudflare tunnel ──▶ bridge on your 
 
 - [What you need](#what-you-need)
 - [Windows](#windows)
-- [Feiniu OS (fnOS) / NAS — Docker, no SSH](#feiniu-os-fnos--nas--docker-no-ssh)
+- [Docker](#docker)
 - [Linux with a terminal](#linux-with-a-terminal)
 - [Using it in a new Arena chat](#using-it-in-a-new-arena-chat)
 - [Two modes](#two-modes)
 - [What the AI will and won't do on its own](#what-the-ai-will-and-wont-do-on-its-own)
 - [Stopping](#stopping)
-- [FAQ](#faq)
-- [Repository layout](#repository-layout)
 
 ## What you need
 
@@ -68,7 +66,7 @@ Files live in `%LOCALAPPDATA%\MCP-Bridge` (runtime, logs). Delete that folder to
 
 **Updating:** download the newest zip and replace the folder (or `git pull` / `gh repo sync` in a clone). The next start reinstalls the packages once.
 
-## Feiniu OS (fnOS) / NAS — Docker, no SSH
+## Docker
 
 This mode needs no SSH and no terminal. It is a password-protected control page on your NAS (port **3700**), with a **Start** and a **Stop** button, just like the Windows window.
 
@@ -78,7 +76,7 @@ This mode needs no SSH and no terminal. It is a password-protected control page 
 
 By default the AI gets **full control of the NAS (root)**. The compose file's `privileged: true` + `pid: host` let the panel start the AI's tools on the NAS itself, so you don't need to set anything else. Set `RUN_AS: "<fnOS user>"` to limit it to one user. You can also open the page through your own domain or reverse proxy.
 
-Step-by-step with screenshots-level detail, troubleshooting and removal: **[`nas/README.md`](nas/README.md)**.
+Full guide, troubleshooting and removal: **[`nas/README.md`](nas/README.md)**.
 
 ## Linux with a terminal
 
@@ -137,37 +135,6 @@ If you ask for something risky directly (“uninstall X”), that counts as your
 - Linux: **Ctrl+C**, or `bash linux/start-mcp.sh stop` when detached.
 
 Every start makes a **new random link**; old links stop working forever. Sleep/shutdown also ends access.
-
-## FAQ
-
-**Is it safe?** The bridge only listens on `127.0.0.1`; the only way in is the Cloudflare link, whose secret part (48 random hex chars) is the key. Treat the link like a password: don't post it anywhere except the chat, and close the bridge when the AI is done. Use FILES mode when the AI only needs some folders. Details: [`docs/security.md`](docs/security.md).
-
-**Admin rights?** Not needed, and the AI runs as your normal user. Installing some software may show a Windows UAC prompt — you decide.
-
-**The link doesn't work.** Wait ~30 s after it appears (new links need a moment), make sure the window is still open, and copy the *current* link. Cloudflare sometimes rate-limits free tunnels (HTTP 429) — the launcher retries; otherwise wait 5–10 minutes. More: [`docs/troubleshooting.md`](docs/troubleshooting.md).
-
-**Can I use another AI / MCP client?** Yes — the link is a standard MCP *Streamable HTTP* endpoint, so any MCP client that supports remote servers can connect.
-
-## Repository layout
-
-```
-AGENTS.md              instructions for AI agents (read first)
-agent/mcpa.py          the AI's client (connect, run, read, write, upload, download …)
-agent/bootstrap.sh     installs the client's Python packages in the AI sandbox
-windows/               START-MCP-FULL.bat, START-MCP-FILES.bat, Start-MCP.ps1, README.txt (zip readme)
-nas/                   fnOS / NAS mode: docker-compose.yml, panel.js (control page), README.md
-linux/start-mcp.sh     launcher for Linux with a terminal (SSH)
-runtime/               pinned Node.js packages used by all launchers (npm ci)
-docs/                  architecture, security, troubleshooting
-scripts/               build-windows-zip.sh, build-nas-tar.sh (release assets), nas-smoke.sh (CI test)
-```
-
-## Making a release
-
-```powershell
-gh release create v1.1.0 --target main --title "MCP-A v1.1.0" --generate-notes
-```
-The *Release assets* workflow then builds `MCP-A-Windows.zip` and `MCP-A-NAS.tar.gz` from that tag and attaches them to the release (about a minute). The NAS compose file downloads `MCP-A-NAS.tar.gz` for the version in its `MCPA_VERSION` line, so bump that line in `nas/docker-compose.yml` before tagging. The download link above always points to the newest release.
 
 ## License
 
