@@ -33,18 +33,30 @@ AI chat sandbox ──HTTPS──▶ Cloudflare tunnel ──▶ bridge on your 
 
 ## Windows
 
-1. **Download** this repo: green **Code** button → **Download ZIP**, and unzip it (e.g. to `Documents\MCP-A`).
-   Or with git: `git clone https://github.com/Hau04/MCP-A.git`
-2. Open the `windows` folder and **double-click**:
+**Option A — download the release (easiest, no git needed)**
+
+1. Download **[MCP-A-Windows.zip](https://github.com/Hau04/MCP-A/releases/latest/download/MCP-A-Windows.zip)** (always the newest version — all versions are on the [Releases page](https://github.com/Hau04/MCP-A/releases)).
+2. Right-click the zip → **Extract All** (e.g. to `Documents\MCP-A-Windows`). Don't run the files from inside the zip.
+
+**Option B — clone the repo**
+
+```powershell
+gh repo clone Hau04/MCP-A      # or: git clone https://github.com/Hau04/MCP-A.git
+```
+The launchers are in the `windows` folder.
+
+**Then (both options)**
+
+1. **Double-click**:
    - `START-MCP-FULL.bat` — the AI can use all your files and run commands, **or**
    - `START-MCP-FILES.bat` — the AI can only read/write files in folders you choose.
-3. Full mode asks you to type **`YES`**. The first start takes a few minutes (installs Node.js / cloudflared with winget — click *Yes* if Windows asks).
-4. A green box shows the link — it is **already copied to your clipboard**:
+2. Full mode asks you to type **`YES`**. The first start takes a few minutes (installs Node.js / cloudflared with winget — click *Yes* if Windows asks).
+3. A green box shows the link — it is **already copied to your clipboard**:
    `https://some-random-words.trycloudflare.com/mcp-3f9c…`
-5. Paste it into the Arena chat. Keep the window open while the AI works.
-6. Press **Q** (or close the window) to cut access.
+4. Paste it into the Arena chat. Keep the window open while the AI works.
+5. Press **Q** (or close the window) to cut access.
 
-If Windows SmartScreen warns about the `.bat`, choose *More info → Run anyway* (it only starts `Start-MCP.ps1` next to it — read it if you like).
+If Windows SmartScreen warns about the `.bat`, choose *More info → Run anyway* (it only starts `Start-MCP.ps1` next to it — read it if you like). To avoid the warning for a downloaded zip: right-click it → *Properties* → tick *Unblock* before extracting.
 
 Advanced (PowerShell):
 ```powershell
@@ -52,6 +64,8 @@ powershell -ExecutionPolicy Bypass -File windows\Start-MCP.ps1 -Mode Files -Fold
 #   -Port 3006   -Update (reinstall packages)   -Yes (skip questions)
 ```
 Files live in `%LOCALAPPDATA%\MCP-Bridge` (runtime, logs). Delete that folder to remove everything.
+
+**Updating:** download the newest zip and replace the folder (or `git pull` / `gh repo sync` in a clone). The next start reinstalls the packages once.
 
 ## Linux / Feiniu OS (fnOS)
 
@@ -126,11 +140,19 @@ Every start makes a **new random link**; old links stop working forever. Sleep/s
 AGENTS.md              instructions for AI agents (read first)
 agent/mcpa.py          the AI's client (connect, run, read, write, upload, download …)
 agent/bootstrap.sh     installs the client's Python packages in the AI sandbox
-windows/               START-MCP-FULL.bat, START-MCP-FILES.bat, Start-MCP.ps1
+windows/               START-MCP-FULL.bat, START-MCP-FILES.bat, Start-MCP.ps1, README.txt (zip readme)
 linux/start-mcp.sh     launcher for Linux / Feiniu OS (fnOS)
 runtime/               pinned Node.js packages used by both launchers (npm ci)
 docs/                  architecture, security, troubleshooting
+scripts/               build-windows-zip.sh (release asset)
 ```
+
+## Making a release
+
+```powershell
+gh release create v1.1.0 --target main --title "MCP-A v1.1.0" --generate-notes
+```
+The *Release assets* workflow then builds `MCP-A-Windows.zip` from that tag and attaches it to the release (about a minute). The download link above always points to the newest release.
 
 ## License
 
