@@ -66,7 +66,9 @@ mcpa: BLOCKED - this needs the user's permission first (MCP-A safety policy).
 ```
 
 Then: ask the user → after a clear yes, re-run the **same** command with `--approved`.
-Never add `--approved` pre-emptively, and never rewrite a command to dodge the detector. The detector is a seatbelt, not a sandbox — §3.2 applies even if it stays silent (e.g. a Python script that deletes files).
+Never add `--approved` pre-emptively, and never rewrite a command to dodge the detector.
+
+**Text-only matches:** the detector also sees words inside strings (a commit message or PR body that says “git push” or “kill”). Avoid that by putting long text in a file first (`mcpa write "$env:TEMP\pr-body.md" < body.md`, then `gh pr create --body-file …` / `git commit -F …`). If the match really is only text and the action itself is allowed, you may re-run with `--approved` and say why in one line. The detector is a seatbelt, not a sandbox — §3.2 applies even if it stays silent (e.g. a Python script that deletes files).
 
 ### 3.4 Be a careful guest
 * Prefer reversible actions: copy before you change, make a backup of config files you edit (`file.bak`), use `git` branches.
