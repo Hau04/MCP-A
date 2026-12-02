@@ -21,6 +21,7 @@ services:
       RUN_AS: ""                    # "" = root (full control). Or a NAS user name, e.g. "hau04", to limit the AI to that user
       AUTO_STOP_DEFAULT: "180"      # minutes preselected for auto-stop (0 = never)
       MCPA_VERSION: "latest"        # "latest" = update on every container restart; or pin e.g. "v1.1.2"
+      ALLOW_CHROME_DOWNLOAD: "0"    # "1" = let Desktop Commander download Chrome (~300 MB) so the AI can make PDFs
       TZ: "Asia/Kuala_Lumpur"
     volumes:
       - /opt/mcp-a:/opt/mcp-a       # MUST be the same path on both sides (the NAS runs tools from it)

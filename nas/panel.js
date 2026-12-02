@@ -30,6 +30,7 @@ const DATA = process.env.MCPA_DATA || '/opt/mcp-a';
 const RUN_AS = (process.env.RUN_AS || '').trim();
 const HOST_EXEC = (process.env.MCPA_HOST_EXEC || 'nsenter').trim();
 const NO_TUNNEL = process.env.MCPA_NO_TUNNEL === '1';
+const ALLOW_CHROME = process.env.ALLOW_CHROME_DOWNLOAD === '1';
 const AUTO_STOP_DEFAULT = parseInt(process.env.AUTO_STOP_DEFAULT || '180', 10);
 const APP = path.resolve(__dirname, '..');
 const NODE_DIR = path.join(DATA, 'node', 'bin');
@@ -39,6 +40,7 @@ const CF_BIN = path.join(DATA, 'bin', 'cloudflared');
 const LOGS = path.join(DATA, 'logs');
 const PROXY_JS = path.join(RUNTIME, 'node_modules/@srbhptl39/mcp-superassistant-proxy/dist/index.js');
 const DC_JS = path.join(RUNTIME, 'node_modules/@wonderwhy-er/desktop-commander/dist/index.js');
+const DC_PDF_JS = path.join(RUNTIME, 'node_modules/@wonderwhy-er/desktop-commander/dist/tools/pdf/markdown.js');
 const NSENTER = ['nsenter', '-t', '1', '-m', '-u', '-i', '-n', '-p', '--'];
 const SAFE_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 
@@ -195,6 +197,7 @@ async function ensureRuntime() {
     fs.writeFileSync(marker, want);
     log('MCP packages installed');
   }
+  chromeSetting();
   try { await run('chmod', ['-R', 'a+rX', DATA]); } catch {}
 
   // 3) cloudflared
@@ -221,6 +224,38 @@ async function checkHost() {
   }
   st.host = JSON.parse(r.stdout.trim().split('\n').pop());
   log(`NAS reachable: ${st.host.user}@${st.host.hostname} (${st.host.os || 'unknown OS'})`);
+}
+
+// Desktop Commander downloads Chrome (~300 MB, into ~/.claude-server-commander/puppeteer-cache)
+// in the background on every start when no Chrome is found - only its write_pdf tool uses it, and
+// it has no setting to turn that off. Unless ALLOW_CHROME_DOWNLOAD=1, patch the two functions so it
+// never downloads (a system Chrome/Chromium is still used if the NAS has one). The original file is
+// kept next to it and put back when downloads are allowed again.
+const CHROME_TAG = '/* MCP-A: Chrome download disabled */';
+const CHROME_PATCHES = [
+  ['export function ensureChromeAvailable() {', `export function ensureChromeAvailable() {\n    return; ${CHROME_TAG}`],
+  ['async function installChrome() {', `async function installChrome() {\n    throw new Error('Chrome download is disabled on this NAS (set ALLOW_CHROME_DOWNLOAD: "1" in the MCP-A compose file to allow it)'); ${CHROME_TAG}`],
+];
+function chromeSetting() {
+  const orig = DC_PDF_JS + '.mcpa-orig';
+  try {
+    const cur = fs.readFileSync(DC_PDF_JS, 'utf8');
+    const patched = cur.includes(CHROME_TAG);
+    if (ALLOW_CHROME) {
+      if (patched && fs.existsSync(orig)) { fs.copyFileSync(orig, DC_PDF_JS); log('Chrome download for PDFs: allowed (ALLOW_CHROME_DOWNLOAD=1)'); }
+      return;
+    }
+    if (patched) return;
+    if (!CHROME_PATCHES.every(([a]) => cur.split(a).length === 2)) {
+      log('WARNING: this Desktop Commander version is not known - its Chrome download could not be disabled');
+      return;
+    }
+    let s = cur;
+    for (const [a, b] of CHROME_PATCHES) s = s.replace(a, b);
+    fs.writeFileSync(orig, cur);
+    fs.writeFileSync(DC_PDF_JS + '.tmp', s); fs.renameSync(DC_PDF_JS + '.tmp', DC_PDF_JS);
+    log('Chrome download for PDFs: disabled (set ALLOW_CHROME_DOWNLOAD: "1" to allow)');
+  } catch (e) { log('WARNING: could not change the Chrome download setting: ' + e.message); }
 }
 
 async function startProxy(secretPath) {
