@@ -26,13 +26,14 @@ All commands below are run from `~/MCP-A`. `mcpa` means `python3 agent/mcpa.py`.
 
 1. **Get the URL.** If the user hasn't pasted one, tell them how to start the bridge:
    * **Windows:** download and extract <https://github.com/Hau04/MCP-A/releases/latest/download/MCP-A-Windows.zip> (or clone the repo), double-click `START-MCP-FULL.bat` (or `START-MCP-FILES.bat` to share only some folders), type `YES` → the URL is shown and copied to the clipboard.
-   * **Linux / fnOS:** `bash linux/start-mcp.sh` (add `files /path …` for folders only, `--detach` to keep it running after SSH closes).
+   * **fnOS / NAS (no SSH):** install once with Docker Compose ([`nas/README.md`](nas/README.md)), then open `http://<NAS-IP>:3700`, log in, press **Start** and copy the link.
+   * **Linux with a terminal:** `bash linux/start-mcp.sh` (add `files /path …` for folders only, `--detach` to keep it running after SSH closes).
    * The URL looks like `https://some-words.trycloudflare.com/mcp-<48 hex>`.
 2. **Connect:** `python3 agent/mcpa.py connect '<URL>'`
    It detects the OS, mode (FULL = files + commands, FILES = only files in shared folders), user, host and admin rights, and switches off Desktop Commander telemetry.
 3. **Tell the user what you are connected to,** in one or two lines (e.g. “Connected to *yhcho* on *MAXIS_ARCHER_C5*, Windows 11, full mode, not admin.”) and, if they haven't said, ask what to do.
 4. **Do the task** with `run`, `read`, `write`, `upload`, `download` (see §4). Before each command on the PC, say in one short sentence what it does. Show results, not walls of logs.
-5. **Finish:** summarise what changed (files created/edited, programs installed …), run `python3 agent/mcpa.py disconnect`, and remind the user to close the bridge (press **Q** in the Windows window, or **Ctrl+C** / `bash linux/start-mcp.sh stop` on Linux).
+5. **Finish:** summarise what changed (files created/edited, programs installed …), run `python3 agent/mcpa.py disconnect`, and remind the user to close the bridge (press **Q** in the Windows window, **Stop** on the NAS control page, or **Ctrl+C** / `bash linux/start-mcp.sh stop` on Linux).
 
 ## 3. Rules (non-negotiable)
 
@@ -125,6 +126,12 @@ Only `read`, `write`, `upload`/`download` (text files only) and `tools`/`call` w
 * bash, normal user, no sudo. fnOS is Debian-based; storage volumes are usually under `/vol1`, `/vol2`, … (user data e.g. `/vol1/1000/…`). Find them with `df -h` / `lsblk`.
 * Docker may be available (`docker ps`) — starting/stopping the user's containers changes their services: ask first.
 
+**fnOS / NAS mode (`nas/` — Docker control page)**
+* You are usually **root on the NAS host** (`connect` shows `user: root`), or the `RUN_AS` user. Commands run on the host itself (via `nsenter`), not inside a container: `/vol1`, `docker`, `systemctl` and `apt` are the real NAS. Root means every rule in §3.2 matters even more. System files, packages, services and other users' data all need the user's OK first.
+* **Never stop, restart, recreate or edit the `mcp-a` container**, `/opt/mcp-a`, or port 3700. That kills your own connection mid-task, and the user would have to fix it by hand.
+* The bridge auto-stops after the time the user chose (shown on the page; default 3 h). If you get disconnected, ask the user to press Start again and paste the new link.
+* fnOS is Debian-based. Its system services and web UI (port 5666) are part of the OS, so don't touch them unless asked.
+
 ## 6. Long-running work and limits
 
 * Each request through the tunnel must finish in < 100 s (Cloudflare). `mcpa` handles this: it starts a process, then polls its output every 20 s until it ends or `-t` expires, and tells you the PID to continue with `output PID`.
@@ -149,5 +156,5 @@ More detail: `docs/troubleshooting.md`, `docs/architecture.md`, `docs/security.m
 
 ## 8. Working on this repo itself
 
-* Client: `agent/mcpa.py` (single file, Python ≥ 3.10, deps `mcp`, `httpx`). Launchers: `windows/Start-MCP.ps1` (+ the two `.bat`), `linux/start-mcp.sh`. Release: `gh release create vX.Y.Z --target main --generate-notes` → `.github/workflows/release.yml` builds and attaches `MCP-A-Windows.zip` (`scripts/build-windows-zip.sh`). Pinned Node packages: `runtime/package.json` + `package-lock.json` (both launchers install them with `npm ci`).
+* Client: `agent/mcpa.py` (single file, Python ≥ 3.10, deps `mcp`, `httpx`). Launchers: `windows/Start-MCP.ps1` (+ the two `.bat`), `linux/start-mcp.sh`, and `nas/panel.js` + `nas/docker-compose.yml` (NAS control page; CI runs the real compose file with `scripts/nas-smoke.sh`). Release: `gh release create vX.Y.Z --target main --generate-notes` → `.github/workflows/release.yml` builds and attaches `MCP-A-Windows.zip` (`scripts/build-windows-zip.sh`) and `MCP-A-NAS.tar.gz` (`scripts/build-nas-tar.sh`). Bump `MCPA_VERSION` in `nas/docker-compose.yml` before tagging. Pinned Node packages: `runtime/package.json` + `package-lock.json` (both launchers install them with `npm ci`).
 * Keep `windows/*.ps1|*.bat` ASCII with CRLF (Windows PowerShell 5.1 reads BOM-less files as ANSI); `*.sh` LF. CI checks Python syntax, shellcheck and PowerShell parsing.

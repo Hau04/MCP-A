@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck -S warning linux/start-mcp.sh agent/bootstrap.sh scripts/build-windows-zip.sh
+        run: shellcheck -S warning linux/start-mcp.sh agent/bootstrap.sh scripts/*.sh
       - name: Build Windows release zip (smoke test)
         run: bash scripts/build-windows-zip.sh ci
       - uses: actions/upload-artifact@v4
@@ -94,3 +94,27 @@ jobs:
         env:
           PUPPETEER_SKIP_DOWNLOAD: "1"
         run: npm ci --no-audit --no-fund
+
+  nas:
+    # fnOS / Linux NAS mode: run the real docker-compose.yml and prove the AI controls the HOST
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        run_as: ["", "runner"]   # "" = root (default), "runner" = RUN_AS a normal user
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax + compose file check
+        run: |
+          node --check nas/panel.js
+          docker compose -f nas/docker-compose.yml config -q
+      - name: Smoke test (RUN_AS='${{ matrix.run_as }}')
+        run: bash scripts/nas-smoke.sh "${{ matrix.run_as }}"
+      - uses: actions/upload-artifact@v4
+        if: matrix.run_as == ''
+        with:
+          name: nas-tar
+          path: dist/MCP-A-NAS.tar.gz

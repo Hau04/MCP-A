@@ -1,7 +1,7 @@
 name: Release assets
 
 # Publish a release (e.g. `gh release create v1.1.0 --generate-notes`) and this
-# builds MCP-A-Windows.zip from that tag and attaches it to the release.
+# builds MCP-A-Windows.zip and MCP-A-NAS.tar.gz from that tag and attaches them to the release.
 on:
   release:
     types: [published]
@@ -26,5 +26,7 @@ jobs:
           ref: ${{ env.TAG }}
       - name: Build zip
         run: bash scripts/build-windows-zip.sh "$TAG"
+      - name: Build NAS tarball
+        run: bash scripts/build-nas-tar.sh "$TAG"
       - name: Attach to release
-        run: gh release upload "$TAG" dist/MCP-A-Windows.zip --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" dist/MCP-A-Windows.zip dist/MCP-A-NAS.tar.gz --clobber --repo "$GITHUB_REPOSITORY"

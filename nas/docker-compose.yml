@@ -1,0 +1,46 @@
+# MCP-A for Feiniu OS (fnOS) / any Linux NAS with Docker - no SSH needed.
+# fnOS: Docker > Compose > New project > paste this file > Create.  Then open http://<NAS-IP>:3700
+#
+# What it does: a small control page (port 3700). Press Start -> it creates a temporary
+# https://<words>.trycloudflare.com link that lets an AI chat control this NAS (files + commands)
+# until you press Stop (or the auto-stop timer ends).
+#
+# privileged + pid: host are REQUIRED: they let the AI's tools step out of the container and work
+# on the NAS itself (all files, Docker, packages, services). Only run this if you want that.
+services:
+  mcp-a:
+    image: node:22-bookworm-slim
+    container_name: mcp-a
+    restart: unless-stopped
+    privileged: true          # needed to act on the NAS itself
+    pid: host                 # needed to act on the NAS itself
+    ports:
+      - "3700:3700"           # control page; change the LEFT number if 3700 is taken
+    environment:
+      PANEL_PASSWORD: "change-me"   # CHANGE THIS (long!). Left as is -> a random password is printed in the container log
+      RUN_AS: ""                    # "" = root (full control). Or a NAS user name, e.g. "hau04", to limit the AI to that user
+      AUTO_STOP_DEFAULT: "180"      # minutes preselected for auto-stop (0 = never)
+      MCPA_VERSION: "v1.1.0"        # MCP-A release to run
+      TZ: "Asia/Kuala_Lumpur"
+    volumes:
+      - /opt/mcp-a:/opt/mcp-a       # MUST be the same path on both sides (the NAS runs tools from it)
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3700/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        APP="/opt/mcp-a/app/$${MCPA_VERSION}"
+        if [ ! -f "$${APP}/nas/panel.js" ]; then
+          echo "Downloading MCP-A $${MCPA_VERSION} ..."
+          mkdir -p "$${APP}"
+          node -e 'fetch(process.argv[1]).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status+" for "+process.argv[1]);return r.arrayBuffer()}).then(b=>require("fs").writeFileSync(process.argv[2],Buffer.from(b))).catch(e=>{console.error(e.message);process.exit(1)})' "https://github.com/Hau04/MCP-A/releases/download/$${MCPA_VERSION}/MCP-A-NAS.tar.gz" /tmp/mcp-a-nas.tgz
+          tar -xzf /tmp/mcp-a-nas.tgz -C "$${APP}" --strip-components=1
+          rm -f /tmp/mcp-a-nas.tgz
+        fi
+        exec node "$${APP}/nas/panel.js"
