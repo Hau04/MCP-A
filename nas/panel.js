@@ -149,7 +149,8 @@ function pipeLog(p, name, onLine) {
     buf += d.toString();
     let i;
     while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i).replace(/\r$/, ''); buf = buf.slice(i + 1);
+      const raw = buf.slice(0, i).replace(/\r+$/, ''); buf = buf.slice(i + 1);
+      const line = raw.includes('\r') ? raw.slice(raw.lastIndexOf('\r') + 1) : raw; // progress bars: last state only
       if (onLine) onLine(line);
       if (line.trim()) log(`${name}: ${maskUrl(line).slice(0, 300)}`, true);
     }
@@ -160,6 +161,13 @@ function pipeLog(p, name, onLine) {
 }
 
 // ------------------------------------------------------------------ setup steps
+// One install at a time: a Start pressed while a previous (stopped) Start is still installing waits
+// for that install instead of running a second `npm ci` that deletes node_modules under the first.
+let runtimeJob = null;
+function ensureRuntimeOnce() {
+  if (!runtimeJob) runtimeJob = ensureRuntime().finally(() => { runtimeJob = null; });
+  return runtimeJob;
+}
 async function ensureRuntime() {
   // 1) node for the NAS side: same binary as the container's, at a path that exists on the host too
   fs.mkdirSync(NODE_DIR, { recursive: true });
@@ -176,12 +184,14 @@ async function ensureRuntime() {
     st.step = 'Installing MCP packages (first start: 1-3 minutes)';
     log(st.step);
     fs.mkdirSync(RUNTIME, { recursive: true });
+    try { fs.unlinkSync(marker); } catch {}   // an interrupted install must not look finished
     fs.copyFileSync(pkg, path.join(RUNTIME, 'package.json'));
     fs.copyFileSync(lock, path.join(RUNTIME, 'package-lock.json'));
     const npm = path.join(path.dirname(process.execPath), 'npm');
     const r = await run(fs.existsSync(npm) ? npm : 'npm', ['ci', '--no-audit', '--no-fund', '--loglevel=error'],
       { cwd: RUNTIME, timeout: 15 * 60000, env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: '1', PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: '1' } });
     if (r.code !== 0) throw new Error('npm ci failed: ' + (r.stderr || r.stdout).slice(-800));
+    if (!fs.existsSync(PROXY_JS) || !fs.existsSync(DC_JS)) throw new Error('npm ci finished but the MCP packages are missing - press Start again');
     fs.writeFileSync(marker, want);
     log('MCP packages installed');
   }
@@ -233,13 +243,30 @@ async function startProxy(secretPath) {
   throw new Error('the MCP proxy did not become ready in 2 minutes');
 }
 
+// cloudflared (Go) verifies TLS with the system CA store, which slim container images
+// (node:*-slim) don't have -> "x509: certificate signed by unknown authority". Give it
+// Node's built-in Mozilla CA list (+ the system/NAS list when there is one).
+function caBundle() {
+  const file = path.join(DATA, 'ca-certificates.crt');
+  const parts = [];
+  for (const f of ['/etc/ssl/certs/ca-certificates.crt', '/proc/1/root/etc/ssl/certs/ca-certificates.crt']) {
+    try { const t = fs.readFileSync(f, 'utf8'); if (t.includes('BEGIN CERTIFICATE')) { parts.push(t); break; } } catch {}
+  }
+  parts.push(require('tls').rootCertificates.join('\n'));
+  fs.writeFileSync(file, parts.join('\n') + '\n', { mode: 0o644 });
+  return file;
+}
 async function startTunnel(port, token) {
   st.step = 'Opening the Cloudflare tunnel';
+  const cfEnv = { ...process.env, PANEL_PASSWORD: '' };
+  if (!cfEnv.SSL_CERT_FILE) cfEnv.SSL_CERT_FILE = caBundle();
+  let certError = false;
   for (let attempt = 1; attempt <= 4; attempt++) {
     let url = null, rateLimited = false;
     tunnelProc = spawn(CF_BIN, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`, '--http-host-header', `127.0.0.1:${port}`],
-      { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: cfEnv });
     pipeLog(tunnelProc, 'cloudflared', (line) => {
+      if (/x509|certificate signed by unknown authority|tls: failed to verify/.test(line)) certError = true;
       const m = line.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
       if (m && !url) url = m[0];
       if (/status 429/.test(line)) rateLimited = true;
@@ -252,6 +279,7 @@ async function startTunnel(port, token) {
       return url;
     }
     await killGroup(tp);
+    if (certError) throw new Error('cloudflared cannot verify HTTPS certificates (x509). Your network may intercept HTTPS (antivirus / router / proxy). Details in /opt/mcp-a/logs/cloudflared.log');
     if (attempt === 4) break;
     const wait = rateLimited ? 20 * attempt : 5;
     st.step = rateLimited ? `Cloudflare is rate-limiting quick tunnels (HTTP 429) - retrying in ${wait}s (${attempt}/3)` : `Tunnel did not come up - retrying in ${wait}s (${attempt}/3)`;
@@ -269,7 +297,8 @@ async function start(autoStopMin) {
   Object.assign(st, { status: 'starting', url: null, error: null, startedAt: null, autoStopAt: null, step: 'Preparing' });
   log(`Start requested (auto-stop: ${autoStopMin ? autoStopMin + ' min' : 'never'}, run as: ${RUN_AS || 'root'})`);
   try {
-    await ensureRuntime();
+    await ensureRuntimeOnce();
+    if (token !== startToken) return;
     await checkHost();
     const secretPath = '/mcp-' + crypto.randomBytes(24).toString('hex');
     const port = await startProxy(secretPath);
