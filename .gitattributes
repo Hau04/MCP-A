@@ -1,0 +1,13 @@
+# Windows files must keep CRLF, shell scripts must keep LF - whatever the cloning OS does.
+# default: let git normalise text files; dotfiles stay LF
+* text=auto
+.git* text eol=lf
+*.ps1  text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.sh   text eol=lf
+*.py   text eol=lf
+*.md   text eol=lf
+*.json text eol=lf
+*.yml  text eol=lf
+LICENSE text eol=lf

@@ -1,0 +1,151 @@
+# AGENTS.md — instructions for an AI agent using MCP-A
+
+You are an AI agent (for example in an Arena.ai Agent Mode chat) with your own Linux sandbox.
+MCP-A lets you work **on the user's own computer** (Windows PC, or a Linux box such as a
+Feiniu OS / fnOS NAS) from that sandbox, as if you were sitting at it, through a tunnel that
+**the user opens and closes**.
+
+```
+your sandbox ──mcpa.py──HTTPS──▶ Cloudflare quick tunnel ──▶ MCP proxy (127.0.0.1 on the PC) ──▶ Desktop Commander / Filesystem server
+```
+
+Read this whole file once before you touch the user's machine. It is short on purpose.
+
+---
+
+## 1. Set up your sandbox (once per chat)
+
+```bash
+git clone https://github.com/Hau04/MCP-A.git ~/MCP-A   # skip if the repo is already in the workspace
+cd ~/MCP-A && bash agent/bootstrap.sh                   # pip installs mcp + httpx, self-checks
+```
+
+All commands below are run from `~/MCP-A`. `mcpa` means `python3 agent/mcpa.py`.
+
+## 2. The workflow
+
+1. **Get the URL.** If the user hasn't pasted one, tell them how to start the bridge:
+   * **Windows:** double-click `windows\START-MCP-FULL.bat` (or `START-MCP-FILES.bat` to share only some folders), type `YES` → the URL is shown and copied to the clipboard.
+   * **Linux / fnOS:** `bash linux/start-mcp.sh` (add `files /path …` for folders only, `--detach` to keep it running after SSH closes).
+   * The URL looks like `https://some-words.trycloudflare.com/mcp-<48 hex>`.
+2. **Connect:** `python3 agent/mcpa.py connect '<URL>'`
+   It detects the OS, mode (FULL = files + commands, FILES = only files in shared folders), user, host and admin rights, and switches off Desktop Commander telemetry.
+3. **Tell the user what you are connected to,** in one or two lines (e.g. “Connected to *yhcho* on *MAXIS_ARCHER_C5*, Windows 11, full mode, not admin.”) and, if they haven't said, ask what to do.
+4. **Do the task** with `run`, `read`, `write`, `upload`, `download` (see §4). Before each command on the PC, say in one short sentence what it does. Show results, not walls of logs.
+5. **Finish:** summarise what changed (files created/edited, programs installed …), run `python3 agent/mcpa.py disconnect`, and remind the user to close the bridge (press **Q** in the Windows window, or **Ctrl+C** / `bash linux/start-mcp.sh stop` on Linux).
+
+## 3. Rules (non-negotiable)
+
+### 3.1 The URL is a key to the user's computer
+* Never write it into any file, commit, gist, issue, PR, log, image or message to a third party. `mcpa` keeps it only in `/tmp/mcpa/` (not persisted, mode 600) and prints it masked (`…/mcp-…`).
+* Do not echo it back in full in chat. Do not put it in shell history files or scripts — pass it once to `connect`.
+* A restarted bridge has a **new** URL; the old one is dead forever. If you get “bridge offline”, ask for the current URL.
+
+### 3.2 Safety policy — what needs the user's OK
+
+| Just do it (no need to ask) | **Ask first, wait for a clear “yes”** |
+|---|---|
+| Reading files, listing folders, searching, inspecting system info | **Deleting** anything (files, folders, branches, …) |
+| Running normal commands: build, test, `git status/add/commit`, `npm install` in a project, `winget install` / `apt install` of what the task needs | **Uninstalling** software or packages |
+| Creating and editing normal, non-system files (projects, documents, the user's own folders) | **Registry** edits or **system settings** (services, firewall, scheduled tasks, power, network, users, execution policy, disks) |
+| Starting programs the task needs; stopping processes *you* started | Touching **system files** (`C:\Windows`, `C:\Program Files`, `ProgramData`, `/etc`, `/usr`, `/boot`, …) |
+| | **Pushing** to a remote (`git push`, force-push, publishing packages, releases) |
+| | **Sending data out** of the machine (uploads, POSTs, e-mail, copying files to other hosts) |
+| | Stopping programs you did not start (unsaved work could be lost) |
+
+When you ask: say **exactly** what will happen and why (“Delete `D:\old-build` (1.2 GB) to free space?”). One question can cover a clearly described batch. Approval is for that action only — not a blanket permission.
+
+If the user explicitly asked for the risky action in their request (e.g. “uninstall Spotify”, “push it and open a PR”), that request **is** the approval for that specific action — still state what you are about to do.
+
+### 3.3 The built-in seatbelt
+`run`, `write`, `upload` and `call` scan for risky actions. When they find one they refuse with exit code **3**:
+
+```
+mcpa: BLOCKED - this needs the user's permission first (MCP-A safety policy).
+      reason : delete files: 'Remove-Item'
+```
+
+Then: ask the user → after a clear yes, re-run the **same** command with `--approved`.
+Never add `--approved` pre-emptively, and never rewrite a command to dodge the detector. The detector is a seatbelt, not a sandbox — §3.2 applies even if it stays silent (e.g. a Python script that deletes files).
+
+### 3.4 Be a careful guest
+* Prefer reversible actions: copy before you change, make a backup of config files you edit (`file.bak`), use `git` branches.
+* Don't wander: only open files that the task needs. Don't read browser profiles, password stores, SSH keys, `.env` secrets, mail, chats unless the user asked.
+* If something unexpected happens (permission denied, UAC prompt, antivirus block), stop and tell the user instead of forcing it.
+* The bridge runs as the normal user, **not admin/root**. Don't try to elevate (`runas`, `sudo`, `-Verb RunAs`); if admin is truly needed, explain and let the user do that step.
+
+## 4. Command cheat sheet
+
+```bash
+M="python3 agent/mcpa.py"
+
+$M connect '<URL>'               # once; prints the summary
+$M status                        # still alive?
+$M run -c 'Get-ChildItem $HOME\Desktop'           # Windows → PowerShell 5.1
+$M run -c 'ls -la ~ && df -h'                     # Linux   → bash
+$M run <<'EOF'                                     # multi-line script from stdin (best for anything non-trivial)
+Set-Location $HOME\Projects\app
+git status
+npm test
+EOF
+$M run -t 900 -c 'npm run build'   # follow output up to 900 s (default 300)
+$M output 4242                     # keep following a process that outlived -t
+$M kill 4242                       # stop a process you started
+$M read  'C:\Users\me\notes.txt'   # print a text file
+$M write 'C:\Users\me\notes.txt' < notes.txt      # write stdin to a file (creates parent folders, overwrites)
+$M upload ./site 'C:\Users\me\site'               # file or whole folder, sha256-verified, up to 50 MB
+$M download 'C:\Users\me\report.xlsx' ./report.xlsx
+$M tools -v                        # raw MCP tools on the PC
+$M call get_config '{}'            # call any raw tool
+$M disconnect
+```
+
+* `run` exits with the **remote exit code**, so `$M run -c '…' && next` works in your sandbox.
+* Scripts are sent base64-encoded (`-EncodedCommand` on Windows), so quotes, `$`, `|`, Unicode are safe — write them exactly as you would type them on that machine.
+* Work in your sandbox, ship results: generate/edit big things locally, then `upload`. Use `download` to analyse files with your own tools.
+
+### FILES mode
+Only `read`, `write`, `upload`/`download` (text files only) and `tools`/`call` work, and only inside the shared folders (`connect` lists them). If the task needs commands or binary files, ask the user to restart with the FULL launcher.
+
+## 5. Platform notes
+
+**Windows (PowerShell 5.1, not admin)**
+* No `&&` / `||` in PowerShell 5.1 → use `;` and `if ($LASTEXITCODE -ne 0) { exit 1 }`.
+* Native tools' exit codes: check `$LASTEXITCODE`. End scripts with `exit $LASTEXITCODE` when it matters.
+* `gh … --jq '<expr with spaces/quotes>'` breaks in PS 5.1 quoting → use `gh … --json a,b | ConvertFrom-Json`.
+* Paths with spaces: `& "C:\Program Files\Git\bin\git.exe" …`, `-LiteralPath`.
+* Installers: `winget install -e --id <Id> --accept-source-agreements --accept-package-agreements`. A UAC prompt may appear on the user's screen — tell them.
+* Never start interactive programs that wait for keyboard input (editors, `pause`, prompts). Use non-interactive flags (`-y`, `--yes`, `-Force`, `--no-edit`).
+* GUI apps: `Start-Process notepad.exe` returns immediately — fine.
+* User folders: `$HOME`, `$env:USERPROFILE\Desktop` (OneDrive may redirect Desktop/Documents: check `[Environment]::GetFolderPath('Desktop')`).
+
+**Linux / Feiniu OS (fnOS)**
+* bash, normal user, no sudo. fnOS is Debian-based; storage volumes are usually under `/vol1`, `/vol2`, … (user data e.g. `/vol1/1000/…`). Find them with `df -h` / `lsblk`.
+* Docker may be available (`docker ps`) — starting/stopping the user's containers changes their services: ask first.
+
+## 6. Long-running work and limits
+
+* Each request through the tunnel must finish in < 100 s (Cloudflare). `mcpa` handles this: it starts a process, then polls its output every 20 s until it ends or `-t` expires, and tells you the PID to continue with `output PID`.
+* Prefer one script that does a whole step over many tiny commands — each call has ~1 s overhead.
+* Output is shown in full; for chatty commands pipe through `Select-Object -Last 50` / `tail -50` or write to a log file and `read` what matters.
+* Transfers: ≤ 50 MB per `upload`/`download` (≈ 1–2 MB/s). For bigger data let the PC download it directly from the internet.
+
+## 7. Troubleshooting (what the error means → what to do)
+
+| `mcpa` says | Meaning | Do |
+|---|---|---|
+| `not connected` | no session in this sandbox | ask for the URL, `connect` |
+| `bridge offline (HTTP 530 / DNS …)` | the bridge window was closed / PC slept / restarted | ask the user to start it again and paste the **new** URL |
+| `HTTP 404 - wrong URL` | URL mistyped or from an old run | ask for the current URL (copy from the window) |
+| `that does not look like an MCP-A URL` | not a trycloudflare `/mcp-…` URL | check with the user; `--force` only for a URL you are sure about (e.g. a self-hosted tunnel) |
+| `this bridge is in FILES mode` | no commands available | use read/write, or ask for FULL mode |
+| `BLOCKED … safety policy` (exit 3) | risky action detected | ask the user (§3.2), then `--approved` |
+| `network hiccup …, retrying` | transient tunnel/DNS issue, handled automatically | nothing |
+| command hangs until timeout | it waits for input | kill it, rerun with non-interactive flags |
+
+More detail: `docs/troubleshooting.md`, `docs/architecture.md`, `docs/security.md`.
+
+## 8. Working on this repo itself
+
+* Client: `agent/mcpa.py` (single file, Python ≥ 3.10, deps `mcp`, `httpx`). Launchers: `windows/Start-MCP.ps1` (+ the two `.bat`), `linux/start-mcp.sh`. Pinned Node packages: `runtime/package.json` + `package-lock.json` (both launchers install them with `npm ci`).
+* Keep `windows/*.ps1|*.bat` ASCII with CRLF (Windows PowerShell 5.1 reads BOM-less files as ANSI); `*.sh` LF. CI checks Python syntax, shellcheck and PowerShell parsing.

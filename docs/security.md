@@ -1,0 +1,40 @@
+# Security
+
+MCP-A gives an AI the same power over your computer as you have at your keyboard, for as long as the bridge runs. This page explains what protects you and what doesn't.
+
+## Threat model in one table
+
+| Risk | Protection | What you should do |
+|---|---|---|
+| Someone else finds the URL | The secret path is 192 bits of randomness (48 hex chars); the hostname is random too. The proxy listens only on `127.0.0.1`, so nothing on your LAN or the internet can reach it except through that URL. | Treat the URL like a password. Paste it only into the chat. Close the bridge when done — the URL then stops working forever. |
+| The AI does something harmful by mistake | `AGENTS.md` policy + `mcpa` safety guard: deleting, uninstalling, registry/system settings, system files, pushing, sending data out, killing programs → the AI must ask you first. | Read what the AI says it will do before saying “yes”. Use **FILES** mode when commands aren't needed. |
+| The AI or URL leak persists | No service, no autostart, nothing runs after you close the window / Ctrl+C / `stop`. Every start = new secret. | Don't leave the bridge running unattended (especially with `--detach` on Linux). |
+| Admin/root takeover | The bridge runs as your normal user. Windows: no admin needed. Linux: the launcher warns if started as root. | Don't run it as Administrator / with `sudo`. |
+| Eavesdropping | HTTPS from the AI sandbox to Cloudflare; cloudflared ↔ Cloudflare is an encrypted outbound tunnel. | — |
+| Supply chain | Node packages pinned with a lockfile (`npm ci` verifies integrity hashes). Node.js download on Linux is SHA-256 checked. cloudflared comes from winget / Cloudflare's GitHub releases. | Run `-Update` / `--update` only when you want new versions. |
+
+## What the safety guard is — and isn't
+
+`agent/mcpa.py` refuses commands that look risky until the user approves (`--approved`). It is a **seatbelt for honest mistakes**, not a security boundary: a determined program could do the same thing in a way no regex can see (for example a Python script that deletes files). The real boundaries are:
+
+1. **You** – the bridge only runs while you let it.
+2. **The mode** – FILES mode physically limits access to the folders you chose and cannot run commands.
+3. **Your user account** – no admin/root rights.
+
+## What Cloudflare sees
+
+Quick tunnels pass through Cloudflare's network (TLS terminates at Cloudflare). Cloudflare's terms apply to account-less tunnels; they have no uptime guarantee. If you need more control, run your own named tunnel or another reverse proxy pointing at `127.0.0.1:<port>` and connect `mcpa` with `--force`.
+
+## Telemetry
+
+Desktop Commander has optional telemetry; `mcpa connect` switches it off (`telemetryEnabled=false`) on first connect and reports that it did.
+
+## Cleaning up
+
+* Windows: delete `%LOCALAPPDATA%\MCP-Bridge`. Node.js / cloudflared installed by winget can be removed with `winget uninstall OpenJS.NodeJS.LTS` / `winget uninstall Cloudflare.cloudflared` if you don't need them.
+* Linux: `rm -rf ~/.local/share/mcp-a`.
+* Desktop Commander keeps its config in `~/.claude-server-commander` (Windows: `%USERPROFILE%\.claude-server-commander`).
+
+## Reporting a problem
+
+Open an issue at <https://github.com/Hau04/MCP-A/issues> — **never include a bridge URL**.

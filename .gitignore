@@ -1,0 +1,22 @@
+# runtime / build output
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# never commit secrets or session data (the bridge URL is a key to your PC)
+*.url
+.session*
+session.json
+dns-cache.json
+mcp-config.json
+logs/
+*.log
+
+# editor / OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
