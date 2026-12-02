@@ -27,7 +27,7 @@ FIRST START (about 5 minutes)
    - The first start installs what is missing, in your user account only:
        * Node.js LTS  (winget, if missing or older than v22.12)
        * cloudflared  (winget)
-       * MCP packages (into %LOCALAPPDATA%\MCP-Bridge\runtime)
+       * MCP packages (into the runtime folder here)
      Click "Yes" if Windows asks for permission during the winget install.
    - If it says Node.js was installed but is not found: close the window and
      double-click the .bat again.
@@ -61,8 +61,19 @@ UPDATING / REMOVING
 - Update: download the newest MCP-A-Windows.zip from
   https://github.com/Hau04/MCP-A/releases/latest  and replace this folder.
   The next start reinstalls the packages once.
-- Remove: delete this folder and  %LOCALAPPDATA%\MCP-Bridge
+- Remove: delete this folder.
   (Node.js / cloudflared can be removed in Settings > Apps if you don't need them.)
 
-Logs (for troubleshooting): %LOCALAPPDATA%\MCP-Bridge\logs
+WHERE FILES GO
+--------------
+Everything stays in THIS folder: packages (runtime), logs (logs) and settings
+(mcp-config.json). To use another folder, right-click START-MCP-FULL.bat (and
+START-MCP-FILES.bat) > Edit, and change the line
+    set "DATA_DIR="
+to for example
+    set "DATA_DIR=D:\MCP-A-data"
+Tip: if this folder is in OneDrive (Desktop/Documents often are), pick a folder
+outside OneDrive - the packages are thousands of small files.
+
+Logs (for troubleshooting): the logs folder here (or in your DATA_DIR)
 License: MIT (see LICENSE.txt)

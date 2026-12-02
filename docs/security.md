@@ -32,7 +32,7 @@ Desktop Commander has optional telemetry; `mcpa connect` switches it off (`telem
 
 ## Cleaning up
 
-* Windows: delete `%LOCALAPPDATA%\MCP-Bridge`. Node.js / cloudflared installed by winget can be removed with `winget uninstall OpenJS.NodeJS.LTS` / `winget uninstall Cloudflare.cloudflared` if you don't need them.
+* Windows: delete the MCP-A folder (and your `DATA_DIR`, if you set one; older versions used `%LOCALAPPDATA%\MCP-Bridge`). Node.js / cloudflared installed by winget can be removed with `winget uninstall OpenJS.NodeJS.LTS` / `winget uninstall Cloudflare.cloudflared` if you don't need them.
 * Linux: `rm -rf ~/.local/share/mcp-a`.
 * fnOS / NAS: delete the `mcp-a` Compose project in the Docker app, then the folder `/opt/mcp-a`.
 * Desktop Commander keeps its config in `~/.claude-server-commander` (Windows: `%USERPROFILE%\.claude-server-commander`).
