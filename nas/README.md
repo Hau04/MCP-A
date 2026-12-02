@@ -80,6 +80,7 @@ fnOS's Docker runs as root. With these two lines, the panel uses `nsenter` to st
 | Remove completely | Stop and delete the compose project. Then delete the folder `/opt/mcp-a` with the fnOS file manager (enable showing system folders) or with any file tool. |
 | Start fails | The error and the last log lines are shown on the page. Full logs are in `/opt/mcp-a/logs/` (`panel.log`, `proxy.log`, `cloudflared.log`). |
 | "Cloudflare is rate-limiting quick tunnels (HTTP 429)" | trycloudflare limits how often new links can be made. Wait a minute and press Start again. |
+| Chrome / PDFs | Desktop Commander would download Chrome (~300 MB) on every Start just for its PDF tool, so MCP-A blocks that. To let the AI make PDFs, set `ALLOW_CHROME_DOWNLOAD: "1"` and restart. Chrome then goes to `~/.claude-server-commander/puppeteer-cache` (delete that folder to free the space). |
 | "Cannot run commands on the NAS" | `privileged: true` or `pid: host` is missing, or the volume isn't exactly `/opt/mcp-a:/opt/mcp-a`. |
 
 ### Safety notes

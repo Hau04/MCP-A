@@ -76,6 +76,11 @@ echo "$OUT"
 grep -qx "$TOKEN" <<<"$OUT" || fail "AI could not read a host-only file"
 grep -qx "${RUN_AS:-root}" <<<"$OUT" || fail "commands did not run as ${RUN_AS:-root}"
 
+sudo grep -q 'MCP-A: Chrome download disabled' /opt/mcp-a/runtime/node_modules/@wonderwhy-er/desktop-commander/dist/tools/pdf/markdown.js \
+  || fail "Desktop Commander's Chrome download was not disabled"
+sleep 5
+if sudo grep -q 'Downloading Chrome' /opt/mcp-a/logs/proxy.log; then fail "Desktop Commander still downloads Chrome"; fi
+
 curl -fs -b "$J" -H 'X-MCPA: 1' -X POST $B/api/stop >/dev/null || fail "stop request"
 sleep 2
 [ "$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["status"])' "$(curl -s -b "$J" $B/api/status)")" = stopped ] || fail "not stopped"
