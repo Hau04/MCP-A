@@ -1,0 +1,15 @@
+{
+  "name": "mcp-a-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned MCP packages installed by the MCP-A launchers (windows/Start-MCP.ps1, linux/start-mcp.sh).",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/server-filesystem": "2.4.1",
+    "@srbhptl39/mcp-superassistant-proxy": "0.1.9",
+    "@wonderwhy-er/desktop-commander": "0.3.4"
+  },
+  "overrides": {
+    "puppeteer": "24.43.1"
+  }
+}

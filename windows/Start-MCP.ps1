@@ -1,0 +1,394 @@
+<#
+  MCP-A bridge for Windows   (https://github.com/Hau04/MCP-A)
+  ------------------------
+  Lets an AI agent (Arena chat) work on this PC through MCP:
+    PC tools (MCP servers) -> MCP SuperAssistant proxy (127.0.0.1 only) -> Cloudflare quick tunnel -> agent
+
+  Modes
+    Full  : Desktop Commander = read/write ANY file + run terminal commands (PowerShell/cmd)
+    Files : Filesystem server = read/write files ONLY inside the folders you pass (no commands)
+
+  Usage (normally just double-click START-MCP-FULL.bat or START-MCP-FILES.bat)
+    powershell -ExecutionPolicy Bypass -File Start-MCP.ps1 -Mode Full
+    powershell -ExecutionPolicy Bypass -File Start-MCP.ps1 -Mode Files -Folders "C:\Users\me\Documents","D:\Projects"
+    add -Update to reinstall/upgrade the Node packages
+
+  Every run creates a NEW random secret + NEW tunnel URL. Press Q (or close the window) to cut access.
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('Full', 'Files')]
+    [string]$Mode = 'Full',
+    [string[]]$Folders,
+    [int]$Port = 3006,
+    [switch]$Update,
+    [switch]$Yes
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
+
+# ---------------- settings ----------------
+# Package versions are pinned in ..\runtime\package.json + package-lock.json (installed with npm ci).
+# The same pins are embedded below for when this script is used on its own (outside the repo).
+$EmbeddedPackageJson = @'
+{
+  "name": "mcp-a-runtime",
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/server-filesystem": "2.4.1",
+    "@srbhptl39/mcp-superassistant-proxy": "0.1.9",
+    "@wonderwhy-er/desktop-commander": "0.3.4"
+  },
+  "overrides": { "puppeteer": "24.43.1" }
+}
+'@
+$Home2      = Join-Path $env:LOCALAPPDATA 'MCP-Bridge'
+$Runtime    = Join-Path $Home2 'runtime'
+$LogDir     = Join-Path $Home2 'logs'
+$ConfigPath = Join-Path $Home2 'mcp-config.json'
+
+function Say([string]$msg, [string]$color = 'Gray') { Write-Host $msg -ForegroundColor $color }
+function Step([string]$msg) { Write-Host ''; Write-Host "==> $msg" -ForegroundColor Cyan }
+function Fail([string]$msg) {
+    Write-Host ''
+    Write-Host "ERROR: $msg" -ForegroundColor Red
+    throw $msg
+}
+function Refresh-Path {
+    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $user    = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $env:Path = "$machine;$user"
+}
+function Has-Winget { return [bool](Get-Command winget -ErrorAction SilentlyContinue) }
+function Winget-Install([string]$id, [string]$label) {
+    if (-not (Has-Winget)) { Fail "$label is missing and winget is not available. Please install $label manually, then run this again." }
+    Say "Installing $label with winget (a Windows prompt may appear)..." 'Yellow'
+    & winget install -e --id $id --accept-source-agreements --accept-package-agreements --silent | Out-Host
+    Refresh-Path
+}
+function Kill-Tree($proc) {
+    if ($proc -and -not $proc.HasExited) {
+        & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
+    }
+}
+function Tail([string]$file, [int]$n = 25) {
+    if (Test-Path $file) { Get-Content $file -Tail $n -ErrorAction SilentlyContinue | ForEach-Object { Say "   $_" 'DarkGray' } }
+}
+
+New-Item -ItemType Directory -Force -Path $Home2, $Runtime, $LogDir | Out-Null
+
+Write-Host ''
+Write-Host '============================================================' -ForegroundColor DarkCyan
+Write-Host '   MCP-A bridge for Windows  -  connect this PC to the agent' -ForegroundColor White
+Write-Host "   Mode: $Mode" -ForegroundColor White
+Write-Host '============================================================' -ForegroundColor DarkCyan
+
+# ---------------- admin warning ----------------
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($isAdmin) {
+    Say ''
+    Say 'WARNING: this window is running as Administrator.' 'Yellow'
+    Say 'The agent would get admin rights too. Recommended: close this and run it normally (not "Run as administrator").' 'Yellow'
+    if (-not $Yes) {
+        $a = Read-Host 'Continue as Administrator anyway? (y/N)'
+        if ($a -notmatch '^(y|yes)$') { return }
+    }
+}
+
+# ---------------- consent ----------------
+if ($Mode -eq 'Full') {
+    Say ''
+    Say 'FULL ACCESS MODE' 'Red'
+    Say ' - The agent can read, create, edit, move and delete ANY file your user account can access.' 'Red'
+    Say ' - The agent can run ANY terminal command (install software, start/stop programs, etc.).' 'Red'
+    Say ' - Anyone who gets the URL printed below gets the same power. Never share it with anyone else.' 'Red'
+    Say ' - Access ends the moment you press Q or close this window.' 'Red'
+    if (-not $Yes) {
+        $a = Read-Host 'Type YES (in capitals) to continue'
+        if ($a -cne 'YES') { Say 'Cancelled.'; return }
+    }
+} else {
+    # allow "C:\a;D:\b" (a .bat / -File passes one single string)
+    $Folders = @($Folders | Where-Object { $_ } | ForEach-Object { $_ -split ';' } | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ })
+    if ((-not $Folders -or $Folders.Count -eq 0) -and -not $Yes) {
+        Say ''
+        Say 'Which folders may the agent access? Separate several with ;' 'Cyan'
+        Say '   example:  C:\Users\me\Documents;D:\Projects' 'DarkGray'
+        $typed = Read-Host 'Folders (press Enter for Documents + Desktop + Downloads)'
+        $Folders = @($typed -split ';' | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ })
+    }
+    if (-not $Folders -or $Folders.Count -eq 0) {
+        $Folders = @(
+            [Environment]::GetFolderPath('MyDocuments'),
+            [Environment]::GetFolderPath('Desktop'),
+            (Join-Path $env:USERPROFILE 'Downloads')
+        )
+        Say 'Using: Documents, Desktop, Downloads' 'Yellow'
+    }
+    $Folders = @($Folders | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
+    if ($Folders.Count -eq 0) { Fail 'None of the folders exist.' }
+    Say 'The agent will be able to read/write files ONLY inside:' 'Green'
+    $Folders | ForEach-Object { Say "   $_" 'Green' }
+}
+
+# ---------------- Node.js ----------------
+Step 'Checking Node.js'
+$needMajor = 22; $needMinor = 12
+$node = Get-Command node -ErrorAction SilentlyContinue
+$okNode = $false
+if ($node) {
+    $v = (& node -v).Trim().TrimStart('v')
+    $parts = $v.Split('.')
+    $maj = [int]$parts[0]; $min = [int]$parts[1]
+    if ($maj -gt $needMajor -or ($maj -eq $needMajor -and $min -ge $needMinor)) { $okNode = $true }
+    Say "Found Node.js v$v"
+}
+if (-not $okNode) {
+    Say "Node.js $needMajor.$needMinor or newer is required." 'Yellow'
+    Winget-Install 'OpenJS.NodeJS.LTS' 'Node.js LTS'
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $node) {
+        $guess = Join-Path $env:ProgramFiles 'nodejs\node.exe'
+        if (Test-Path $guess) { $env:Path = "$(Split-Path $guess);$env:Path"; $node = Get-Command node }
+    }
+    if (-not $node) { Fail 'Node.js was installed but is not on PATH yet. Close this window and run the script again.' }
+    Say "Now using Node.js $((& node -v).Trim())" 'Green'
+}
+$NodeExe = (Get-Command node).Source
+$NpmCmd  = Join-Path (Split-Path $NodeExe) 'npm.cmd'
+if (-not (Test-Path $NpmCmd)) { $NpmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source }
+if (-not $NpmCmd) { Fail 'npm was not found next to node.exe.' }
+
+# ---------------- cloudflared ----------------
+Step 'Checking cloudflared (secure tunnel)'
+function Find-Cloudflared {
+    $c = Get-Command cloudflared -ErrorAction SilentlyContinue
+    if ($c) { return $c.Source }
+    foreach ($p in @("${env:ProgramFiles(x86)}\cloudflared\cloudflared.exe", "$env:ProgramFiles\cloudflared\cloudflared.exe", (Join-Path $Home2 'cloudflared.exe'))) {
+        if ($p -and (Test-Path $p)) { return $p }
+    }
+    return $null
+}
+$Cloudflared = Find-Cloudflared
+if (-not $Cloudflared) {
+    if (Has-Winget) {
+        Winget-Install 'Cloudflare.cloudflared' 'cloudflared'
+        $Cloudflared = Find-Cloudflared
+    }
+    if (-not $Cloudflared) {
+        Say 'Downloading cloudflared.exe directly from GitHub...' 'Yellow'
+        $dest = Join-Path $Home2 'cloudflared.exe'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $dest
+        $Cloudflared = $dest
+    }
+}
+Say "Using $Cloudflared"
+
+# ---------------- Node packages ----------------
+Step 'Checking MCP packages'
+$ProxyJs = Join-Path $Runtime 'node_modules\@srbhptl39\mcp-superassistant-proxy\dist\index.js'
+$DcJs    = Join-Path $Runtime 'node_modules\@wonderwhy-er\desktop-commander\dist\index.js'
+$FsJs    = Join-Path $Runtime 'node_modules\@modelcontextprotocol\server-filesystem\dist\index.js'
+$RepoRuntime = Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime'
+$RepoPkg  = Join-Path $RepoRuntime 'package.json'
+$RepoLock = Join-Path $RepoRuntime 'package-lock.json'
+$UseRepo  = (Test-Path $RepoPkg) -and (Test-Path $RepoLock)
+if ($UseRepo) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    [byte[]]$bytes = [IO.File]::ReadAllBytes($RepoPkg) + [IO.File]::ReadAllBytes($RepoLock)
+    $Want = -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+} else {
+    $Want = 'embedded-1.0.0'
+}
+$Marker = Join-Path $Runtime '.mcpa-installed'
+$Have = if (Test-Path $Marker) { (Get-Content $Marker -Raw).Trim() } else { '' }
+if ($Update -or ($Want -ne $Have) -or -not (Test-Path $ProxyJs) -or -not (Test-Path $DcJs) -or -not (Test-Path $FsJs)) {
+    Say 'Installing packages into' 'Yellow'
+    Say "   $Runtime" 'Yellow'
+    Say '(first time / after an update, can take a few minutes)' 'Yellow'
+    # skip the ~150 MB headless Chrome download (only needed by the optional write_pdf tool)
+    $env:PUPPETEER_SKIP_DOWNLOAD = '1'; $env:PUPPETEER_SKIP_CHROMIUM_DOWNLOAD = '1'
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    Push-Location $Runtime
+    try {
+        if ($UseRepo) {
+            Copy-Item -LiteralPath $RepoPkg, $RepoLock -Destination $Runtime -Force
+            & $NpmCmd ci --no-audit --no-fund --loglevel=error | Out-Host
+        } else {
+            [IO.File]::WriteAllText((Join-Path $Runtime 'package.json'), $EmbeddedPackageJson, $utf8)
+            $oldLock = Join-Path $Runtime 'package-lock.json'
+            if (Test-Path $oldLock) { Remove-Item -LiteralPath $oldLock -Force }
+            & $NpmCmd install --no-audit --no-fund --loglevel=error | Out-Host
+        }
+        if ($LASTEXITCODE -ne 0) { Fail "npm install failed (exit code $LASTEXITCODE)." }
+        [IO.File]::WriteAllText($Marker, $Want, $utf8)
+    } finally { Pop-Location }
+}
+foreach ($f in @($ProxyJs, $DcJs, $FsJs)) { if (-not (Test-Path $f)) { Fail "Missing file after install: $f  (try running with -Update)" } }
+Say 'Packages ready.' 'Green'
+
+# ---------------- secret + config ----------------
+Step 'Creating a fresh secret and config'
+$bytes = New-Object byte[] 24
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$Secret = ([BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+$McpPath = "/mcp-$Secret"
+
+if ($Mode -eq 'Full') {
+    $servers = [ordered]@{
+        'desktop-commander' = [ordered]@{ command = $NodeExe; args = @($DcJs) }
+    }
+} else {
+    $servers = [ordered]@{
+        'filesystem' = [ordered]@{ command = $NodeExe; args = @($FsJs) + $Folders }
+    }
+}
+$config = [ordered]@{ mcpServers = $servers }
+$json = $config | ConvertTo-Json -Depth 6
+[IO.File]::WriteAllText($ConfigPath, $json, (New-Object Text.UTF8Encoding($false)))
+Say "Config written to $ConfigPath"
+
+# ---------------- free the port ----------------
+try {
+    $busy = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+    if ($busy) {
+        $Port = $Port + 1
+        Say "Port busy, using $Port instead." 'Yellow'
+    }
+} catch {}
+
+$proxyOut = Join-Path $LogDir 'proxy.out.log'
+$proxyErr = Join-Path $LogDir 'proxy.err.log'
+$cfOut    = Join-Path $LogDir 'cloudflared.out.log'
+$cfErr    = Join-Path $LogDir 'cloudflared.err.log'
+Remove-Item $proxyOut, $proxyErr, $cfOut, $cfErr -ErrorAction SilentlyContinue
+
+$proxy = $null; $tunnel = $null
+try {
+    # ---------------- start proxy ----------------
+    Step 'Starting the MCP proxy (local only: 127.0.0.1)'
+    $proxyArgs = @(
+        "`"$ProxyJs`"",
+        '--config', "`"$ConfigPath`"",
+        '--outputTransport', 'streamableHttp',
+        '--host', '127.0.0.1',
+        '--port', "$Port",
+        '--streamableHttpPath', $McpPath,
+        '--healthEndpoint', '/healthz',
+        '--logLevel', 'info'
+    )
+    $proxy = Start-Process -FilePath $NodeExe -ArgumentList $proxyArgs -NoNewWindow -PassThru `
+        -RedirectStandardOutput $proxyOut -RedirectStandardError $proxyErr
+
+    $ready = $false
+    for ($i = 0; $i -lt 120; $i++) {
+        Start-Sleep -Seconds 1
+        if ($proxy.HasExited) { break }
+        try {
+            $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri "http://127.0.0.1:$Port/healthz"
+            if ($r.StatusCode -eq 200) { $ready = $true; break }
+        } catch {}
+        if ($i -eq 10) { Say 'Still starting (first run can be slow)...' }
+    }
+    if (-not $ready) {
+        Say 'Proxy log:' 'Yellow'; Tail $proxyOut; Tail $proxyErr
+        Fail 'The MCP proxy did not start. See the log above.'
+    }
+    Say 'Proxy is running.' 'Green'
+
+    # ---------------- start tunnel ----------------
+    Step 'Opening the secure Cloudflare tunnel'
+    $cfArgs = @('tunnel', '--no-autoupdate', '--url', "http://127.0.0.1:$Port", '--http-host-header', "127.0.0.1:$Port")
+    $PublicBase = $null
+    $rateLimited = $false
+    for ($attempt = 1; $attempt -le 4 -and -not $PublicBase; $attempt++) {
+        $tunnel = Start-Process -FilePath $Cloudflared -ArgumentList $cfArgs -NoNewWindow -PassThru `
+            -RedirectStandardOutput $cfOut -RedirectStandardError $cfErr
+        for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            if ($tunnel.HasExited) { break }
+            $text = ''
+            foreach ($f in @($cfErr, $cfOut)) { if (Test-Path $f) { $text += (Get-Content $f -Raw -ErrorAction SilentlyContinue) } }
+            $m = [regex]::Match($text, 'https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com')
+            if ($m.Success) { $PublicBase = $m.Value; break }
+        }
+        if ($PublicBase) { break }
+        $text = ''
+        foreach ($f in @($cfErr, $cfOut)) { if (Test-Path $f) { $text += (Get-Content $f -Raw -ErrorAction SilentlyContinue) } }
+        $rateLimited = $text -match 'status 429'
+        if ($attempt -ge 4) { break }
+        Say 'cloudflared log:' 'DarkGray'; Tail $cfErr 5
+        Kill-Tree $tunnel
+        Start-Sleep -Milliseconds 500
+        if ($rateLimited) {
+            $wait = 20 * $attempt
+            Say "Cloudflare is rate-limiting free quick tunnels right now (HTTP 429). Retrying in $wait s ($attempt/3)..." 'Yellow'
+        } else {
+            $wait = 5
+            Say "The tunnel did not come up, retrying in $wait s ($attempt/3)..." 'Yellow'
+        }
+        Start-Sleep -Seconds $wait
+    }
+    if (-not $PublicBase) {
+        Say 'cloudflared log:' 'Yellow'; Tail $cfErr; Tail $cfOut
+        if ($rateLimited) { Fail 'Cloudflare is rate-limiting quick tunnels from your internet connection. Wait 5-10 minutes and start again.' }
+        Fail 'Could not open the tunnel. Check your internet connection / firewall and try again.'
+    }
+
+    # wait until the public URL actually answers (DNS can take a few seconds)
+    $live = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        try {
+            $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri "$PublicBase/healthz"
+            if ($r.StatusCode -eq 200) { $live = $true; break }
+        } catch {}
+        Start-Sleep -Seconds 2
+    }
+
+    $FullUrl = "$PublicBase$McpPath"
+    try { Set-Clipboard -Value $FullUrl } catch {}
+
+    Write-Host ''
+    Write-Host '============================================================' -ForegroundColor Green
+    Write-Host '  CONNECTED. Paste this URL into the Arena chat:' -ForegroundColor Green
+    Write-Host ''
+    Write-Host "  $FullUrl" -ForegroundColor White -BackgroundColor DarkGreen
+    Write-Host ''
+    Write-Host '  (already copied to your clipboard)' -ForegroundColor Green
+    if (-not $live) { Write-Host '  Note: the URL may need ~30 more seconds before it works.' -ForegroundColor Yellow }
+    Write-Host '============================================================' -ForegroundColor Green
+    Write-Host ''
+    Write-Host '  Keep this window open while the agent works.' -ForegroundColor Gray
+    Write-Host '  Press Q to stop and cut access.' -ForegroundColor Yellow
+    Write-Host "  Logs: $LogDir" -ForegroundColor DarkGray
+    Write-Host ''
+
+    # ---------------- wait ----------------
+    $canReadKey = $true
+    try { [Console]::TreatControlCAsInput = $true } catch { $canReadKey = $false }
+    while ($true) {
+        if ($proxy.HasExited)  { Say 'The proxy stopped unexpectedly. Log:' 'Red'; Tail $proxyOut; Tail $proxyErr; break }
+        if ($tunnel.HasExited) { Say 'The tunnel stopped unexpectedly. Log:' 'Red'; Tail $cfErr; break }
+        if ($canReadKey) {
+            $hit = $false
+            try { $hit = [Console]::KeyAvailable } catch { $canReadKey = $false }
+            if ($hit) {
+                $k = [Console]::ReadKey($true)
+                $isCtrlC = ($k.Key -eq 'C' -and ($k.Modifiers -band [ConsoleModifiers]::Control))
+                if ($k.Key -eq 'Q' -or $isCtrlC) { break }
+            }
+        }
+        Start-Sleep -Milliseconds 300
+    }
+}
+finally {
+    Write-Host ''
+    Say 'Stopping tunnel and proxy...' 'Yellow'
+    Kill-Tree $tunnel
+    Kill-Tree $proxy
+    try { [Console]::TreatControlCAsInput = $false } catch {}
+    Say 'Stopped. The agent no longer has access to this PC.' 'Green'
+}
