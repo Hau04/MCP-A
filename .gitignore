@@ -12,6 +12,8 @@ session.json
 dns-cache.json
 mcp-config.json
 logs/
+.mcpa-installed
+cloudflared.exe
 *.log
 
 # editor / OS junk

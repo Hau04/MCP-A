@@ -62,7 +62,7 @@ Advanced (PowerShell):
 powershell -ExecutionPolicy Bypass -File windows\Start-MCP.ps1 -Mode Files -Folders "C:\Users\me\Documents","D:\Projects"
 #   -Port 3006   -Update (reinstall packages)   -Yes (skip questions)
 ```
-Files live in `%LOCALAPPDATA%\MCP-Bridge` (runtime, logs). Delete that folder to remove everything.
+Everything (packages, logs, settings) is kept **in the same folder as the `.bat` files**: `runtime\`, `logs\` and `mcp-config.json`. To use another folder, open the `.bat` file in Notepad and set `set "DATA_DIR=D:\MCP-A-data"`, or pass `-DataDir`. To remove everything, delete the folder.
 
 **Updating:** download the newest zip and replace the folder (or `git pull` / `gh repo sync` in a clone). The next start reinstalls the packages once.
 

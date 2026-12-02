@@ -12,6 +12,8 @@
     powershell -ExecutionPolicy Bypass -File Start-MCP.ps1 -Mode Full
     powershell -ExecutionPolicy Bypass -File Start-MCP.ps1 -Mode Files -Folders "C:\Users\me\Documents","D:\Projects"
     add -Update to reinstall/upgrade the Node packages
+    add -DataDir "D:\MCP-A-data" to keep packages, logs and settings somewhere else
+      (default: this folder - the one with the .bat files; or set DATA_DIR in the .bat files)
 
   Every run creates a NEW random secret + NEW tunnel URL. Press Q (or close the window) to cut access.
 #>
@@ -21,6 +23,7 @@ param(
     [string]$Mode = 'Full',
     [string[]]$Folders,
     [int]$Port = 3006,
+    [string]$DataDir,
     [switch]$Update,
     [switch]$Yes
 )
@@ -44,10 +47,23 @@ $EmbeddedPackageJson = @'
   "overrides": { "puppeteer": "24.43.1" }
 }
 '@
-$Home2      = Join-Path $env:LOCALAPPDATA 'MCP-Bridge'
-$Runtime    = Join-Path $Home2 'runtime'
-$LogDir     = Join-Path $Home2 'logs'
-$ConfigPath = Join-Path $Home2 'mcp-config.json'
+# ---------------- data folder (packages, logs, settings, cloudflared.exe) ----------------
+# Default: the folder with the .bat files (release zip) or the repo root (git clone) - the folder
+# that holds runtime\package.json. Override: -DataDir "D:\path", or DATA_DIR in the .bat files
+# (passed as MCPA_DATA_DIR). A relative path is relative to this script's folder.
+$AppDir = $PSScriptRoot
+if (-not (Test-Path (Join-Path $AppDir 'runtime\package-lock.json'))) {
+    $up = Split-Path -Parent $PSScriptRoot
+    if ($up -and (Test-Path (Join-Path $up 'runtime\package-lock.json'))) { $AppDir = $up }
+}
+if (-not $DataDir -and $env:MCPA_DATA_DIR) { $DataDir = $env:MCPA_DATA_DIR }
+$DataDir = if ($DataDir) { $DataDir.Trim().Trim('"').Trim() } else { '' }
+if ($DataDir) {
+    if (-not [IO.Path]::IsPathRooted($DataDir)) { $DataDir = Join-Path $PSScriptRoot $DataDir }
+    $Home2 = [IO.Path]::GetFullPath($DataDir).TrimEnd('\')
+} else {
+    $Home2 = $AppDir
+}
 
 function Say([string]$msg, [string]$color = 'Gray') { Write-Host $msg -ForegroundColor $color }
 function Step([string]$msg) { Write-Host ''; Write-Host "==> $msg" -ForegroundColor Cyan }
@@ -77,7 +93,33 @@ function Tail([string]$file, [int]$n = 25) {
     if (Test-Path $file) { Get-Content $file -Tail $n -ErrorAction SilentlyContinue | ForEach-Object { Say "   $_" 'DarkGray' } }
 }
 
-New-Item -ItemType Directory -Force -Path $Home2, $Runtime, $LogDir | Out-Null
+function Test-Writable([string]$dir) {
+    try {
+        New-Item -ItemType Directory -Force -Path $dir -ErrorAction Stop | Out-Null
+        $t = Join-Path $dir ('.write-test-' + [guid]::NewGuid().ToString('N'))
+        [IO.File]::WriteAllText($t, 'x')
+        Remove-Item -LiteralPath $t -Force
+        return $true
+    } catch { return $false }
+}
+$OldHome = Join-Path $env:LOCALAPPDATA 'MCP-Bridge'
+if (-not (Test-Writable $Home2)) {
+    if ($DataDir) { Fail "Cannot write to the data folder $Home2 . Choose another folder (DATA_DIR in the .bat file, or -DataDir)." }
+    Say "This folder is read-only ($Home2) - using $OldHome instead." 'Yellow'
+    $Home2 = $OldHome
+}
+$Runtime    = Join-Path $Home2 'runtime'
+$LogDir     = Join-Path $Home2 'logs'
+$ConfigPath = Join-Path $Home2 'mcp-config.json'
+New-Item -ItemType Directory -Force -Path $Runtime, $LogDir | Out-Null
+Say "Data folder: $Home2  (packages, logs, settings)" 'DarkGray'
+if ($env:OneDrive -and $Home2.StartsWith($env:OneDrive, [StringComparison]::OrdinalIgnoreCase)) {
+    Say 'Note: this folder is synced by OneDrive and the packages are thousands of small files.' 'Yellow'
+    Say '      To keep them out of OneDrive, set DATA_DIR in the .bat file (e.g. C:\MCP-A-data).' 'Yellow'
+}
+if (($Home2 -ne $OldHome) -and (Test-Path $OldHome)) {
+    Say "The old data folder $OldHome is no longer used - you can delete it." 'DarkGray'
+}
 
 Write-Host ''
 Write-Host '============================================================' -ForegroundColor DarkCyan
@@ -218,7 +260,10 @@ if ($Update -or ($Want -ne $Have) -or -not (Test-Path $ProxyJs) -or -not (Test-P
     Push-Location $Runtime
     try {
         if ($UseRepo) {
-            Copy-Item -LiteralPath $RepoPkg, $RepoLock -Destination $Runtime -Force
+            # (zip / clone default: $Runtime IS the pinned runtime folder - install in place)
+            if ([IO.Path]::GetFullPath($RepoRuntime).TrimEnd('\') -ne [IO.Path]::GetFullPath($Runtime).TrimEnd('\')) {
+                Copy-Item -LiteralPath $RepoPkg, $RepoLock -Destination $Runtime -Force
+            }
             & $NpmCmd ci --no-audit --no-fund --loglevel=error | Out-Host
         } else {
             [IO.File]::WriteAllText((Join-Path $Runtime 'package.json'), $EmbeddedPackageJson, $utf8)
