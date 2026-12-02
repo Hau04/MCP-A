@@ -20,7 +20,7 @@ services:
       PANEL_PASSWORD: "change-me"   # CHANGE THIS (long!). Left as is -> a random password is printed in the container log
       RUN_AS: ""                    # "" = root (full control). Or a NAS user name, e.g. "hau04", to limit the AI to that user
       AUTO_STOP_DEFAULT: "180"      # minutes preselected for auto-stop (0 = never)
-      MCPA_VERSION: "v1.1.0"        # MCP-A release to run
+      MCPA_VERSION: "latest"        # "latest" = update on every container restart; or pin e.g. "v1.1.2"
       TZ: "Asia/Kuala_Lumpur"
     volumes:
       - /opt/mcp-a:/opt/mcp-a       # MUST be the same path on both sides (the NAS runs tools from it)
@@ -35,11 +35,20 @@ services:
       - -c
       - |
         set -e
-        APP="/opt/mcp-a/app/$${MCPA_VERSION}"
+        VER="$${MCPA_VERSION:-latest}"
+        if [ "$${VER}" = latest ]; then
+          VER="$$(node -e 'fetch("https://github.com/Hau04/MCP-A/releases/latest",{redirect:"manual"}).then(r=>{const m=(r.headers.get("location")||"").match(/\/tag\/([^/?#]+)$$/);if(!m)process.exit(1);console.log(m[1])}).catch(()=>process.exit(1))' || true)"
+          if [ -z "$${VER}" ]; then
+            VER="$$(ls -1 /opt/mcp-a/app 2>/dev/null | sort -V | tail -n 1)"
+            [ -n "$${VER}" ] || { echo "Cannot reach GitHub to download MCP-A (and nothing cached yet)"; exit 1; }
+            echo "Cannot check for updates right now - using cached MCP-A $${VER}"
+          fi
+        fi
+        APP="/opt/mcp-a/app/$${VER}"
         if [ ! -f "$${APP}/nas/panel.js" ]; then
-          echo "Downloading MCP-A $${MCPA_VERSION} ..."
-          mkdir -p "$${APP}"
-          node -e 'fetch(process.argv[1]).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status+" for "+process.argv[1]);return r.arrayBuffer()}).then(b=>require("fs").writeFileSync(process.argv[2],Buffer.from(b))).catch(e=>{console.error(e.message);process.exit(1)})' "https://github.com/Hau04/MCP-A/releases/download/$${MCPA_VERSION}/MCP-A-NAS.tar.gz" /tmp/mcp-a-nas.tgz
+          echo "Downloading MCP-A $${VER} ..."
+          rm -rf "$${APP}"; mkdir -p "$${APP}"
+          node -e 'fetch(process.argv[1]).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status+" for "+process.argv[1]);return r.arrayBuffer()}).then(b=>require("fs").writeFileSync(process.argv[2],Buffer.from(b))).catch(e=>{console.error(e.message);process.exit(1)})' "https://github.com/Hau04/MCP-A/releases/download/$${VER}/MCP-A-NAS.tar.gz" /tmp/mcp-a-nas.tgz
           tar -xzf /tmp/mcp-a-nas.tgz -C "$${APP}" --strip-components=1
           rm -f /tmp/mcp-a-nas.tgz
         fi

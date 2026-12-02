@@ -113,6 +113,9 @@ jobs:
           docker compose -f nas/docker-compose.yml config -q
       - name: Smoke test (RUN_AS='${{ matrix.run_as }}')
         run: bash scripts/nas-smoke.sh "${{ matrix.run_as }}"
+      - name: Real quick tunnel from inside the image (CA certificates, cloudflared)
+        if: matrix.run_as == ''
+        run: SMOKE_TUNNEL=1 bash scripts/nas-smoke.sh
       - uses: actions/upload-artifact@v4
         if: matrix.run_as == ''
         with:

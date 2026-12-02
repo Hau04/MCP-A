@@ -2,10 +2,13 @@
 # CI smoke test for the NAS (fnOS) mode: runs the REAL nas/docker-compose.yml on a Linux
 # host with Docker and checks that Start gives the AI control of the HOST (not the container).
 #   bash scripts/nas-smoke.sh [RUN_AS]     (needs: docker compose, sudo, curl, python3)
-# Uses MCPA_NO_TUNNEL=1 (no trycloudflare in CI) and a locally built MCP-A-NAS.tar.gz.
+# Uses a locally built MCP-A-NAS.tar.gz. By default no tunnel (MCPA_NO_TUNNEL=1);
+# SMOKE_TUNNEL=1 opens a REAL trycloudflare tunnel from inside the real image (catches e.g. missing
+# CA certificates). A Cloudflare rate limit (429) there is only a warning; a TLS/x509 error fails.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN_AS="${1:-}"
+if [ "${SMOKE_TUNNEL:-0}" = 1 ]; then NO_TUNNEL=0; else NO_TUNNEL=1; fi
 B=http://127.0.0.1:3700
 J="$(mktemp)"
 PW=ci-password-123456
@@ -25,7 +28,7 @@ services:
       MCPA_VERSION: "ci"
       PANEL_PASSWORD: "$PW"
       RUN_AS: "$RUN_AS"
-      MCPA_NO_TUNNEL: "1"
+      MCPA_NO_TUNNEL: "${NO_TUNNEL}"
 YML
 docker compose -p mcpa-ci -f nas/docker-compose.yml -f /tmp/mcpa-ci-override.yml up -d
 trap 'docker compose -p mcpa-ci -f nas/docker-compose.yml -f /tmp/mcpa-ci-override.yml down -t 5 >/dev/null 2>&1 || true' EXIT
@@ -43,7 +46,15 @@ for _ in $(seq 1 100); do
   S="$(curl -s -b "$J" $B/api/status)"
   st="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["status"])' "$S")"
   [ "$st" = running ] && break
-  [ "$st" = error ] && fail "start error: $(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["error"])' "$S")"
+  if [ "$st" = error ]; then
+    if [ "$NO_TUNNEL" = 0 ] && ! sudo grep -qiE 'x509|unknown authority|failed to verify' /opt/mcp-a/logs/cloudflared.log \
+       && sudo grep -q '429' /opt/mcp-a/logs/cloudflared.log; then
+      echo "::warning::Cloudflare rate-limited the CI quick tunnel (429) - no certificate errors, treating as pass"
+      sudo grep -c 'x509' /opt/mcp-a/logs/cloudflared.log || true
+      exit 0
+    fi
+    fail "start error: $(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["error"])' "$S")"
+  fi
   sleep 3
 done
 [ "$st" = running ] || fail "did not reach running"
@@ -59,7 +70,7 @@ URL="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["url"])' "$S")"
 # Talk MCP to the proxy from inside the container's network namespace, using the real agent CLI.
 OUT="$(docker run --rm --network container:mcp-a -v "$PWD:/w:ro" -w /w -e MCPA_STATE_DIR=/tmp/s python:3.12-slim sh -c "
   pip install -q --disable-pip-version-check --root-user-action=ignore 'mcp>=1.9' httpx >/dev/null &&
-  python agent/mcpa.py connect '$URL' --force >/dev/null &&
+  for i in 1 2 3 4 5 6; do python agent/mcpa.py connect '$URL' --force >/dev/null 2>&1 && break; sleep 10; done &&
   python agent/mcpa.py run -c 'cat /var/tmp/mcpa-host-proof; id -un; hostname'")" || fail "mcpa call: $OUT"
 echo "$OUT"
 grep -qx "$TOKEN" <<<"$OUT" || fail "AI could not read a host-only file"

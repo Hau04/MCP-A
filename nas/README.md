@@ -73,7 +73,8 @@ fnOS's Docker runs as root. With these two lines, the panel uses `nsenter` to st
 
 | What | How |
 |---|---|
-| Update to a newer MCP-A | In the compose project, edit `MCPA_VERSION: "v1.1.0"` to the new tag, then **重新构建 / Rebuild** or stop and start the project. |
+| Update to a newer MCP-A | With `MCPA_VERSION: "latest"` (default), restart the container (**Docker → 容器 / Containers → mcp-a → 重启 / Restart**) and it downloads the newest release. To stay on one version, set e.g. `MCPA_VERSION: "v1.1.2"`. |
+| "x509: certificate signed by unknown authority" | Fixed in v1.1.2. Restart the container so it updates (if your compose file still says `MCPA_VERSION: "v1.1.0"`, change it to `"latest"`). If it still appears, something on your network is intercepting HTTPS. |
 | Change the password | Edit `PANEL_PASSWORD`, then restart the project. |
 | Port 3700 already used | Change the **left** number only: `"3800:3700"`, then open `:3800`. |
 | Remove completely | Stop and delete the compose project. Then delete the folder `/opt/mcp-a` with the fnOS file manager (enable showing system folders) or with any file tool. |
