@@ -191,7 +191,11 @@ Step 'Checking MCP packages'
 $ProxyJs = Join-Path $Runtime 'node_modules\@srbhptl39\mcp-superassistant-proxy\dist\index.js'
 $DcJs    = Join-Path $Runtime 'node_modules\@wonderwhy-er\desktop-commander\dist\index.js'
 $FsJs    = Join-Path $Runtime 'node_modules\@modelcontextprotocol\server-filesystem\dist\index.js'
-$RepoRuntime = Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime'
+# pinned package list: next to this script (release zip) or one level up (git clone)
+$RepoRuntime = Join-Path $PSScriptRoot 'runtime'
+if (-not (Test-Path (Join-Path $RepoRuntime 'package-lock.json'))) {
+    $RepoRuntime = Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime'
+}
 $RepoPkg  = Join-Path $RepoRuntime 'package.json'
 $RepoLock = Join-Path $RepoRuntime 'package-lock.json'
 $UseRepo  = (Test-Path $RepoPkg) -and (Test-Path $RepoLock)

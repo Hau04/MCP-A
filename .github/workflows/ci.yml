@@ -28,7 +28,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck -S warning linux/start-mcp.sh agent/bootstrap.sh
+        run: shellcheck -S warning linux/start-mcp.sh agent/bootstrap.sh scripts/build-windows-zip.sh
+      - name: Build Windows release zip (smoke test)
+        run: bash scripts/build-windows-zip.sh ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-zip
+          path: dist/MCP-A-Windows.zip
+
+  windows-zip:
+    needs: shell
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-zip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Extract and check the release zip like a user would
+        shell: powershell
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "1"
+        run: |
+          Expand-Archive MCP-A-Windows.zip -DestinationPath out
+          $d = 'out\MCP-A-Windows'
+          foreach ($f in 'START-MCP-FULL.bat','START-MCP-FILES.bat','Start-MCP.ps1','README - START HERE.txt','LICENSE.txt','runtime\package.json','runtime\package-lock.json') {
+            if (-not (Test-Path (Join-Path $d $f))) { Write-Error "missing $f"; exit 1 }
+          }
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$d\Start-MCP.ps1"), [ref]$null, [ref]$errors)
+          if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
+          Push-Location "$d\runtime"
+          npm ci --no-audit --no-fund --loglevel=error
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($js in 'node_modules\@srbhptl39\mcp-superassistant-proxy\dist\index.js','node_modules\@wonderwhy-er\desktop-commander\dist\index.js','node_modules\@modelcontextprotocol\server-filesystem\dist\index.js') {
+            if (-not (Test-Path $js)) { Write-Error "missing $js"; exit 1 }
+          }
+          Pop-Location
+          'release zip OK on Windows'
 
   powershell:
     runs-on: windows-latest
@@ -40,7 +78,7 @@ jobs:
           $errors = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\windows\Start-MCP.ps1", [ref]$null, [ref]$errors)
           if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
-          $bad = Select-String -Path windows\*.ps1, windows\*.bat -Pattern '[^\x00-\x7F]'
+          $bad = Select-String -Path windows\*.ps1, windows\*.bat, windows\*.txt -Pattern '[^\x00-\x7F]'
           if ($bad) { $bad; Write-Error 'Non-ASCII characters break Windows PowerShell 5.1'; exit 1 }
           'OK'
 

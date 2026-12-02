@@ -1,0 +1,68 @@
+MCP-A FOR WINDOWS  -  let an AI chat work on your PC, only while you allow it
+=============================================================================
+Project page: https://github.com/Hau04/MCP-A
+
+WHAT'S IN THIS FOLDER
+  START-MCP-FULL.bat    Full access: every file + terminal commands (PowerShell)
+  START-MCP-FILES.bat   Safer: read/write files only in folders you choose, no commands
+  Start-MCP.ps1         The script both .bat files run (keep everything together)
+  runtime\              Pinned versions of the packages it installs (do not delete)
+
+HOW IT WORKS
+  AI chat --HTTPS--> Cloudflare tunnel --> bridge on your PC (127.0.0.1 only) --> files / terminal
+  - Every start creates a NEW random secret URL. Old URLs stop working forever.
+  - Access ends as soon as you press Q or close the window.
+
+
+FIRST START (about 5 minutes)
+-----------------------------
+1. Extract the whole zip to a normal folder, for example  Documents\MCP-A-Windows
+   (Right-click the zip > Extract All. Do not run the files from inside the zip.)
+
+2. Double-click  START-MCP-FULL.bat   (or START-MCP-FILES.bat)
+   - Do NOT use "Run as administrator".
+   - If Windows asks "Do you want to run this file?" or SmartScreen appears:
+     "More info" > "Run anyway". (Or first: right-click the zip > Properties >
+     tick "Unblock" > OK, then extract again.)
+   - The first start installs what is missing, in your user account only:
+       * Node.js LTS  (winget, if missing or older than v22.12)
+       * cloudflared  (winget)
+       * MCP packages (into %LOCALAPPDATA%\MCP-Bridge\runtime)
+     Click "Yes" if Windows asks for permission during the winget install.
+   - If it says Node.js was installed but is not found: close the window and
+     double-click the .bat again.
+
+3. FULL mode asks you to type  YES  (capitals). FILES mode asks which folders
+   to allow (separate several with ; ).
+
+4. When you see CONNECTED, the URL is already on your clipboard. It looks like
+       https://some-random-words.trycloudflare.com/mcp-3f9a...
+   Paste it into the AI chat. For a NEW Arena chat, send this first:
+
+       Clone https://github.com/Hau04/MCP-A into your workspace, run
+       `bash agent/bootstrap.sh` and follow AGENTS.md.
+       Here is my bridge URL: <paste>
+       Task: <what you want done on my PC>
+
+5. Keep the window open while the AI works. Press Q to stop.
+
+
+SAFETY
+------
+- The URL is the key to your PC. Paste it only into the chat, never anywhere else.
+- Start the bridge only when you need it, and press Q when the AI is done.
+- The AI asks you before deleting, uninstalling, changing system settings or
+  system files, pushing code, or sending data off your PC.
+- Use START-MCP-FILES.bat when the AI only needs some folders.
+
+
+UPDATING / REMOVING
+-------------------
+- Update: download the newest MCP-A-Windows.zip from
+  https://github.com/Hau04/MCP-A/releases/latest  and replace this folder.
+  The next start reinstalls the packages once.
+- Remove: delete this folder and  %LOCALAPPDATA%\MCP-Bridge
+  (Node.js / cloudflared can be removed in Settings > Apps if you don't need them.)
+
+Logs (for troubleshooting): %LOCALAPPDATA%\MCP-Bridge\logs
+License: MIT (see LICENSE.txt)

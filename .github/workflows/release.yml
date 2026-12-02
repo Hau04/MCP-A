@@ -1,0 +1,30 @@
+name: Release assets
+
+# Publish a release (e.g. `gh release create v1.1.0 --generate-notes`) and this
+# builds MCP-A-Windows.zip from that tag and attaches it to the release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to (re)build the assets for"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows-zip:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Build zip
+        run: bash scripts/build-windows-zip.sh "$TAG"
+      - name: Attach to release
+        run: gh release upload "$TAG" dist/MCP-A-Windows.zip --clobber --repo "$GITHUB_REPOSITORY"

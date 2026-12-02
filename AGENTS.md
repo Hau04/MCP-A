@@ -25,7 +25,7 @@ All commands below are run from `~/MCP-A`. `mcpa` means `python3 agent/mcpa.py`.
 ## 2. The workflow
 
 1. **Get the URL.** If the user hasn't pasted one, tell them how to start the bridge:
-   * **Windows:** double-click `windows\START-MCP-FULL.bat` (or `START-MCP-FILES.bat` to share only some folders), type `YES` → the URL is shown and copied to the clipboard.
+   * **Windows:** download and extract <https://github.com/Hau04/MCP-A/releases/latest/download/MCP-A-Windows.zip> (or clone the repo), double-click `START-MCP-FULL.bat` (or `START-MCP-FILES.bat` to share only some folders), type `YES` → the URL is shown and copied to the clipboard.
    * **Linux / fnOS:** `bash linux/start-mcp.sh` (add `files /path …` for folders only, `--detach` to keep it running after SSH closes).
    * The URL looks like `https://some-words.trycloudflare.com/mcp-<48 hex>`.
 2. **Connect:** `python3 agent/mcpa.py connect '<URL>'`
@@ -149,5 +149,5 @@ More detail: `docs/troubleshooting.md`, `docs/architecture.md`, `docs/security.m
 
 ## 8. Working on this repo itself
 
-* Client: `agent/mcpa.py` (single file, Python ≥ 3.10, deps `mcp`, `httpx`). Launchers: `windows/Start-MCP.ps1` (+ the two `.bat`), `linux/start-mcp.sh`. Pinned Node packages: `runtime/package.json` + `package-lock.json` (both launchers install them with `npm ci`).
+* Client: `agent/mcpa.py` (single file, Python ≥ 3.10, deps `mcp`, `httpx`). Launchers: `windows/Start-MCP.ps1` (+ the two `.bat`), `linux/start-mcp.sh`. Release: `gh release create vX.Y.Z --target main --generate-notes` → `.github/workflows/release.yml` builds and attaches `MCP-A-Windows.zip` (`scripts/build-windows-zip.sh`). Pinned Node packages: `runtime/package.json` + `package-lock.json` (both launchers install them with `npm ci`).
 * Keep `windows/*.ps1|*.bat` ASCII with CRLF (Windows PowerShell 5.1 reads BOM-less files as ANSI); `*.sh` LF. CI checks Python syntax, shellcheck and PowerShell parsing.
