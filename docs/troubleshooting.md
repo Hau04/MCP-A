@@ -1,6 +1,8 @@
 # Troubleshooting
 
-Logs: Windows `%LOCALAPPDATA%\MCP-Bridge\logs\` · Linux `~/.local/share/mcp-a/logs/` (`proxy.log`, `cloudflared.log`).
+Logs: Windows `%LOCALAPPDATA%\MCP-Bridge\logs\` · Linux `~/.local/share/mcp-a/logs/` · NAS `/opt/mcp-a/logs/` (+ `panel.log`, and the last lines on the control page) (`proxy.log`, `cloudflared.log`).
+
+fnOS / NAS mode problems (password, port 3700 taken, "Cannot run commands on the NAS", updating, removal): see [`nas/README.md` §3](../nas/README.md#3-updating-removing-troubleshooting).
 
 ## Starting the bridge
 

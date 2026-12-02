@@ -16,7 +16,8 @@ AI chat sandbox ──HTTPS──▶ Cloudflare tunnel ──▶ bridge on your 
 
 - [What you need](#what-you-need)
 - [Windows](#windows)
-- [Linux / Feiniu OS (fnOS)](#linux--feiniu-os-fnos)
+- [Feiniu OS (fnOS) / NAS — Docker, no SSH](#feiniu-os-fnos--nas--docker-no-ssh)
+- [Linux with a terminal](#linux-with-a-terminal)
 - [Using it in a new Arena chat](#using-it-in-a-new-arena-chat)
 - [Two modes](#two-modes)
 - [What the AI will and won't do on its own](#what-the-ai-will-and-wont-do-on-its-own)
@@ -67,9 +68,21 @@ Files live in `%LOCALAPPDATA%\MCP-Bridge` (runtime, logs). Delete that folder to
 
 **Updating:** download the newest zip and replace the folder (or `git pull` / `gh repo sync` in a clone). The next start reinstalls the packages once.
 
-## Linux / Feiniu OS (fnOS)
+## Feiniu OS (fnOS) / NAS — Docker, no SSH
 
-On fnOS: open the web UI, go to *System settings → SSH* (系统设置 → SSH), switch SSH on, then log in with your normal fnOS user (`ssh you@nas-ip`). Your files are under `/vol1/1000/…` (`1000` = the first admin; other users have their own number). On a desktop Linux just open a terminal.
+This mode needs no SSH and no terminal. It is a password-protected control page on your NAS (port **3700**), with a **Start** and a **Stop** button, just like the Windows window.
+
+1. In fnOS go to **Docker → Compose → 新增项目 / Add project**. Choose **创建 docker-compose.yml / Create docker-compose.yml** and paste [`nas/docker-compose.yml`](nas/docker-compose.yml). Change `PANEL_PASSWORD`, tick **Start after creating**, then click OK.
+2. Open `http://<NAS-IP>:3700`, log in, and press **Start**. A temporary `https://….trycloudflare.com/mcp-…` link appears. Paste it into a new chat.
+3. Press **Stop** when the AI is done. The link dies, and the next Start creates a new one.
+
+By default the AI gets **full control of the NAS (root)**. The compose file's `privileged: true` + `pid: host` let the panel start the AI's tools on the NAS itself, so you don't need to set anything else. Set `RUN_AS: "<fnOS user>"` to limit it to one user. You can also open the page through your own domain or reverse proxy.
+
+Step-by-step with screenshots-level detail, troubleshooting and removal: **[`nas/README.md`](nas/README.md)**.
+
+## Linux with a terminal
+
+This is the alternative for any Linux machine you can log in to, including fnOS with SSH switched on (*System settings → SSH*, 系统设置 → SSH). On fnOS your files are under `/vol1/1000/…` (`1000` = the first admin; other users have their own number).
 
 ```bash
 git clone https://github.com/Hau04/MCP-A.git && cd MCP-A
@@ -120,6 +133,7 @@ If you ask for something risky directly (“uninstall X”), that counts as your
 ## Stopping
 
 - Windows: press **Q** in the bridge window, or just close it.
+- fnOS / NAS: press **Stop** on the control page (or let auto-stop end it).
 - Linux: **Ctrl+C**, or `bash linux/start-mcp.sh stop` when detached.
 
 Every start makes a **new random link**; old links stop working forever. Sleep/shutdown also ends access.
@@ -141,10 +155,11 @@ AGENTS.md              instructions for AI agents (read first)
 agent/mcpa.py          the AI's client (connect, run, read, write, upload, download …)
 agent/bootstrap.sh     installs the client's Python packages in the AI sandbox
 windows/               START-MCP-FULL.bat, START-MCP-FILES.bat, Start-MCP.ps1, README.txt (zip readme)
-linux/start-mcp.sh     launcher for Linux / Feiniu OS (fnOS)
-runtime/               pinned Node.js packages used by both launchers (npm ci)
+nas/                   fnOS / NAS mode: docker-compose.yml, panel.js (control page), README.md
+linux/start-mcp.sh     launcher for Linux with a terminal (SSH)
+runtime/               pinned Node.js packages used by all launchers (npm ci)
 docs/                  architecture, security, troubleshooting
-scripts/               build-windows-zip.sh (release asset)
+scripts/               build-windows-zip.sh, build-nas-tar.sh (release assets), nas-smoke.sh (CI test)
 ```
 
 ## Making a release
@@ -152,7 +167,7 @@ scripts/               build-windows-zip.sh (release asset)
 ```powershell
 gh release create v1.1.0 --target main --title "MCP-A v1.1.0" --generate-notes
 ```
-The *Release assets* workflow then builds `MCP-A-Windows.zip` from that tag and attaches it to the release (about a minute). The download link above always points to the newest release.
+The *Release assets* workflow then builds `MCP-A-Windows.zip` and `MCP-A-NAS.tar.gz` from that tag and attaches them to the release (about a minute). The NAS compose file downloads `MCP-A-NAS.tar.gz` for the version in its `MCPA_VERSION` line, so bump that line in `nas/docker-compose.yml` before tagging. The download link above always points to the newest release.
 
 ## License
 
