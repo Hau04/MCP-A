@@ -75,5 +75,13 @@ to for example
 Tip: if this folder is in OneDrive (Desktop/Documents often are), pick a folder
 outside OneDrive - the packages are thousands of small files.
 
+OWN DOMAIN (optional)
+---------------------
+If your domain is on Cloudflare, you can get  https://mcp.your-domain.com/mcp-...
+instead of a random trycloudflare link: create a Cloudflare tunnel with a
+public hostname -> HTTP 127.0.0.1:3006, and put its token in the .bat files:
+    set "TUNNEL_TOKEN=eyJhIjoi..."
+Step-by-step: https://github.com/Hau04/MCP-A/blob/main/docs/custom-domain.md
+
 Logs (for troubleshooting): the logs folder here (or in your DATA_DIR)
 License: MIT (see LICENSE.txt)

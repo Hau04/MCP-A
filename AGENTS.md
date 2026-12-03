@@ -28,7 +28,7 @@ All commands below are run from `~/MCP-A`. `mcpa` means `python3 agent/mcpa.py`.
    * **Windows:** download and extract <https://github.com/Hau04/MCP-A/releases/latest/download/MCP-A-Windows.zip> (or clone the repo), double-click `START-MCP-FULL.bat` (or `START-MCP-FILES.bat` to share only some folders), type `YES` → the URL is shown and copied to the clipboard.
    * **fnOS / NAS (no SSH):** install once with Docker Compose ([`nas/README.md`](nas/README.md)), then open `http://<NAS-IP>:3700`, log in, press **Start** and copy the link.
    * **Linux with a terminal:** `bash linux/start-mcp.sh` (add `files /path …` for folders only, `--detach` to keep it running after SSH closes).
-   * The URL looks like `https://some-words.trycloudflare.com/mcp-<48 hex>`.
+   * The URL looks like `https://some-words.trycloudflare.com/mcp-<48 hex>`, or `https://<the user's own domain>/mcp-<48 hex>` when they use their own Cloudflare tunnel ([`docs/custom-domain.md`](docs/custom-domain.md)). Both are equally secret.
 2. **Connect:** `python3 agent/mcpa.py connect '<URL>'`
    It detects the OS, mode (FULL = files + commands, FILES = only files in shared folders), user, host and admin rights, and switches off Desktop Commander telemetry.
 3. **Tell the user what you are connected to,** in one or two lines (e.g. “Connected to *yhcho* on *MAXIS_ARCHER_C5*, Windows 11, full mode, not admin.”) and, if they haven't said, ask what to do.
@@ -146,7 +146,7 @@ Only `read`, `write`, `upload`/`download` (text files only) and `tools`/`call` w
 | `not connected` | no session in this sandbox | ask for the URL, `connect` |
 | `bridge offline (HTTP 530 / DNS …)` | the bridge window was closed / PC slept / restarted | ask the user to start it again and paste the **new** URL |
 | `HTTP 404 - wrong URL` | URL mistyped or from an old run | ask for the current URL (copy from the window) |
-| `that does not look like an MCP-A URL` | not a trycloudflare `/mcp-…` URL | check with the user; `--force` only for a URL you are sure about (e.g. a self-hosted tunnel) |
+| `that does not look like an MCP-A URL` | not an `https://<host>/mcp-<hex>` URL | ask the user for the complete link; `--force` only for a URL you are sure about |
 | `this bridge is in FILES mode` | no commands available | use read/write, or ask for FULL mode |
 | `BLOCKED … safety policy` (exit 3) | risky action detected | ask the user (§3.2), then `--approved` |
 | `network hiccup …, retrying` | transient tunnel/DNS issue, handled automatically | nothing |

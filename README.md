@@ -64,6 +64,8 @@ powershell -ExecutionPolicy Bypass -File windows\Start-MCP.ps1 -Mode Files -Fold
 ```
 Everything (packages, logs, settings) is kept **in the same folder as the `.bat` files**: `runtime\`, `logs\` and `mcp-config.json`. To use another folder, open the `.bat` file in Notepad and set `set "DATA_DIR=D:\MCP-A-data"`, or pass `-DataDir`. To remove everything, delete the folder.
 
+**Own domain:** to get `https://mcp.your-domain.com/mcp-…` instead of a random trycloudflare link, see [`docs/custom-domain.md`](docs/custom-domain.md). The same applies to Docker.
+
 **Updating:** download the newest zip and replace the folder (or `git pull` / `gh repo sync` in a clone). The next start reinstalls the packages once.
 
 ## Docker
@@ -134,7 +136,7 @@ If you ask for something risky directly (“uninstall X”), that counts as your
 - fnOS / NAS: press **Stop** on the control page (or let auto-stop end it).
 - Linux: **Ctrl+C**, or `bash linux/start-mcp.sh stop` when detached.
 
-Every start makes a **new random link**; old links stop working forever. Sleep/shutdown also ends access.
+Every start makes a **new random link** (with [your own domain](docs/custom-domain.md), a new random `/mcp-…` path). Old links stop working forever. Sleep/shutdown also ends access.
 
 ## License
 

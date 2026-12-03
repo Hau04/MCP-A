@@ -14,8 +14,11 @@
     add -Update to reinstall/upgrade the Node packages
     add -DataDir "D:\MCP-A-data" to keep packages, logs and settings somewhere else
       (default: this folder - the one with the .bat files; or set DATA_DIR in the .bat files)
+    add -TunnelToken <token> (or TUNNEL_TOKEN in the .bat files) to use YOUR Cloudflare domain instead
+      of a random trycloudflare link - guide: https://github.com/Hau04/MCP-A/blob/main/docs/custom-domain.md
 
-  Every run creates a NEW random secret + NEW tunnel URL. Press Q (or close the window) to cut access.
+  Every run creates a NEW random secret (and, without a tunnel token, a NEW tunnel URL).
+  Press Q (or close the window) to cut access.
 #>
 [CmdletBinding()]
 param(
@@ -24,6 +27,8 @@ param(
     [string[]]$Folders,
     [int]$Port = 3006,
     [string]$DataDir,
+    [string]$TunnelToken,
+    [string]$TunnelHostname,
     [switch]$Update,
     [switch]$Yes
 )
@@ -57,6 +62,14 @@ if (-not (Test-Path (Join-Path $AppDir 'runtime\package-lock.json'))) {
     if ($up -and (Test-Path (Join-Path $up 'runtime\package-lock.json'))) { $AppDir = $up }
 }
 if (-not $DataDir -and $env:MCPA_DATA_DIR) { $DataDir = $env:MCPA_DATA_DIR }
+# Own Cloudflare tunnel (optional). The token is a secret: keep it out of the environment that the
+# proxy and Desktop Commander inherit - only cloudflared gets it (via env, not its command line).
+if (-not $TunnelToken -and $env:MCPA_TUNNEL_TOKEN) { $TunnelToken = $env:MCPA_TUNNEL_TOKEN }
+if (-not $TunnelHostname -and $env:MCPA_TUNNEL_HOSTNAME) { $TunnelHostname = $env:MCPA_TUNNEL_HOSTNAME }
+foreach ($v in 'MCPA_TUNNEL_TOKEN', 'TUNNEL_TOKEN') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+$TunnelToken = if ($TunnelToken) { $TunnelToken.Trim().Trim('"').Trim() } else { '' }
+$TunnelHostname = if ($TunnelHostname) { ($TunnelHostname.Trim().Trim('"').Trim().ToLower() -replace '^https?://', '') -replace '/.*$', '' } else { '' }
+$OwnTunnel = [bool]$TunnelToken
 $DataDir = if ($DataDir) { $DataDir.Trim().Trim('"').Trim() } else { '' }
 if ($DataDir) {
     if (-not [IO.Path]::IsPathRooted($DataDir)) { $DataDir = Join-Path $PSScriptRoot $DataDir }
@@ -300,14 +313,26 @@ $json = $config | ConvertTo-Json -Depth 6
 [IO.File]::WriteAllText($ConfigPath, $json, (New-Object Text.UTF8Encoding($false)))
 Say "Config written to $ConfigPath"
 
+# ---------------- own Cloudflare tunnel: check the token ----------------
+$TunnelId = ''
+if ($OwnTunnel) {
+    # a tunnel token is base64 of {"a": account tag, "t": tunnel id, "s": secret}
+    try {
+        $tj = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($TunnelToken)) | ConvertFrom-Json
+        if ($tj.a -and $tj.t -and $tj.s) { $TunnelId = "$($tj.t)" }
+    } catch {}
+    if (-not $TunnelId) { Fail 'TUNNEL_TOKEN is not a valid Cloudflare tunnel token. Copy it again: Cloudflare > Zero Trust > Networks > Tunnels > your tunnel > Edit > the long value after "--token".' }
+}
+
 # ---------------- free the port ----------------
-try {
-    $busy = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-    if ($busy) {
-        $Port = $Port + 1
-        Say "Port busy, using $Port instead." 'Yellow'
-    }
-} catch {}
+$portBusy = $false
+try { $portBusy = [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) } catch {}
+if ($portBusy) {
+    # your own tunnel points to one fixed port, so it can't move
+    if ($OwnTunnel) { Fail "Port $Port is already in use, but your Cloudflare tunnel points to 127.0.0.1:$Port. Close the other MCP-A window (or the program using it) and start again." }
+    $Port = $Port + 1
+    Say "Port busy, using $Port instead." 'Yellow'
+}
 
 $proxyOut = Join-Path $LogDir 'proxy.out.log'
 $proxyErr = Join-Path $LogDir 'proxy.err.log'
@@ -349,42 +374,96 @@ try {
     Say 'Proxy is running.' 'Green'
 
     # ---------------- start tunnel ----------------
-    Step 'Opening the secure Cloudflare tunnel'
-    $cfArgs = @('tunnel', '--no-autoupdate', '--url', "http://127.0.0.1:$Port", '--http-host-header', "127.0.0.1:$Port")
-    $PublicBase = $null
-    $rateLimited = $false
-    for ($attempt = 1; $attempt -le 4 -and -not $PublicBase; $attempt++) {
-        $tunnel = Start-Process -FilePath $Cloudflared -ArgumentList $cfArgs -NoNewWindow -PassThru `
-            -RedirectStandardOutput $cfOut -RedirectStandardError $cfErr
+    if ($OwnTunnel) {
+        Step 'Connecting your own Cloudflare tunnel'
+        $env:TUNNEL_TOKEN = $TunnelToken
+        try {
+            $tunnel = Start-Process -FilePath $Cloudflared -ArgumentList @('tunnel', '--no-autoupdate', 'run') -NoNewWindow -PassThru `
+                -RedirectStandardOutput $cfOut -RedirectStandardError $cfErr
+        } finally { Remove-Item Env:TUNNEL_TOKEN -ErrorAction SilentlyContinue }
+        # Wait for the first connection; the tunnel's settings (public hostnames) arrive right after it, as
+        #   INF Updated to new configuration config="{\"ingress\":[{\"hostname\":\"mcp.example.com\",...,\"service\":\"http://127.0.0.1:3006\"},...]}"
+        $connectedAt = $null; $rules = $null; $refused = $null
         for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 1
-            if ($tunnel.HasExited) { break }
             $text = ''
             foreach ($f in @($cfErr, $cfOut)) { if (Test-Path $f) { $text += (Get-Content $f -Raw -ErrorAction SilentlyContinue) } }
-            $m = [regex]::Match($text, 'https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com')
-            if ($m.Success) { $PublicBase = $m.Value; break }
+            $m = [regex]::Match($text, 'Provided Tunnel token is not valid|Unauthorized[^"\r\n]*|Failed to get tunnel|Invalid tunnel secret|tunnel not found')
+            if ($m.Success) { $refused = $m.Value; break }
+            if (-not $connectedAt -and $text -match 'Registered tunnel connection') { $connectedAt = Get-Date }
+            if ($text -match 'config=null') { $rules = @() }
+            $cm = [regex]::Matches($text, 'config="((?:[^"\\]|\\.)*)"')
+            if ($cm.Count -gt 0) {
+                try {
+                    $cfg = ($cm[$cm.Count - 1].Groups[1].Value -replace '\\(.)', '$1') | ConvertFrom-Json
+                    $rules = @($cfg.ingress | Where-Object { $_.hostname } | ForEach-Object {
+                        [pscustomobject]@{ hostname = "$($_.hostname)".ToLower(); service = "$($_.service)" } })
+                } catch {}
+            }
+            if ($tunnel.HasExited) { break }
+            if ($connectedAt -and (($null -ne $rules) -or ((Get-Date) - $connectedAt).TotalSeconds -gt 10)) { break }
         }
-        if ($PublicBase) { break }
-        $text = ''
-        foreach ($f in @($cfErr, $cfOut)) { if (Test-Path $f) { $text += (Get-Content $f -Raw -ErrorAction SilentlyContinue) } }
-        $rateLimited = $text -match 'status 429'
-        if ($attempt -ge 4) { break }
-        Say 'cloudflared log:' 'DarkGray'; Tail $cfErr 5
-        Kill-Tree $tunnel
-        Start-Sleep -Milliseconds 500
-        if ($rateLimited) {
-            $wait = 20 * $attempt
-            Say "Cloudflare is rate-limiting free quick tunnels right now (HTTP 429). Retrying in $wait s ($attempt/3)..." 'Yellow'
-        } else {
-            $wait = 5
-            Say "The tunnel did not come up, retrying in $wait s ($attempt/3)..." 'Yellow'
+        $want = "HTTP 127.0.0.1:$Port"
+        if ($refused) { Say 'cloudflared log:' 'Yellow'; Tail $cfErr 8; Fail "Cloudflare refused TUNNEL_TOKEN (`"$refused`"). The tunnel was deleted or the token is incomplete - copy it again from Zero Trust > Networks > Tunnels." }
+        if (-not $connectedAt) { Say 'cloudflared log:' 'Yellow'; Tail $cfErr 8; Fail 'Your Cloudflare tunnel did not connect within 60 s. Check your internet connection / firewall.' }
+        function Get-ServicePort([string]$svc) {
+            $sm = [regex]::Match($svc, '^(https?)://(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::(\d+))?/?$', 'IgnoreCase')
+            if (-not $sm.Success) { return $null }
+            if ($sm.Groups[2].Success) { return [int]$sm.Groups[2].Value }
+            if ($sm.Groups[1].Value -ieq 'https') { return 443 } else { return 80 }
         }
-        Start-Sleep -Seconds $wait
-    }
-    if (-not $PublicBase) {
-        Say 'cloudflared log:' 'Yellow'; Tail $cfErr; Tail $cfOut
-        if ($rateLimited) { Fail 'Cloudflare is rate-limiting quick tunnels from your internet connection. Wait 5-10 minutes and start again.' }
-        Fail 'Could not open the tunnel. Check your internet connection / firewall and try again.'
+        $hostName = $TunnelHostname
+        if (-not $hostName) {
+            $mine = @($rules | Where-Object { $_ -and ((Get-ServicePort $_.service) -eq $Port) -and ($_.hostname -notmatch '\*') })
+            if ($mine.Count -gt 0) {
+                $hostName = $mine[0].hostname
+                if ($mine.Count -gt 1) { Say "Several public hostnames of your tunnel point to port $Port; using $hostName" 'Yellow' }
+            } elseif (@($rules).Count -gt 0) {
+                Fail "Your tunnel's public hostname $($rules[0].hostname) points to `"$($rules[0].service)`". In Cloudflare change its service to $want (or start with -TunnelHostname)."
+            } else {
+                Fail "Your tunnel has no public hostname yet. In Cloudflare: Zero Trust > Networks > Tunnels > your tunnel > Public Hostname > Add: your subdomain + domain, service $want."
+            }
+        }
+        $PublicBase = "https://$hostName"
+        Say "Tunnel $($TunnelId.Substring(0, [Math]::Min(8, $TunnelId.Length)))... connected - your domain: $hostName" 'Green'
+    } else {
+        Step 'Opening the secure Cloudflare tunnel'
+        $cfArgs = @('tunnel', '--no-autoupdate', '--url', "http://127.0.0.1:$Port", '--http-host-header', "127.0.0.1:$Port")
+        $PublicBase = $null
+        $rateLimited = $false
+        for ($attempt = 1; $attempt -le 4 -and -not $PublicBase; $attempt++) {
+            $tunnel = Start-Process -FilePath $Cloudflared -ArgumentList $cfArgs -NoNewWindow -PassThru `
+                -RedirectStandardOutput $cfOut -RedirectStandardError $cfErr
+            for ($i = 0; $i -lt 60; $i++) {
+                Start-Sleep -Seconds 1
+                if ($tunnel.HasExited) { break }
+                $text = ''
+                foreach ($f in @($cfErr, $cfOut)) { if (Test-Path $f) { $text += (Get-Content $f -Raw -ErrorAction SilentlyContinue) } }
+                $m = [regex]::Match($text, 'https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com')
+                if ($m.Success) { $PublicBase = $m.Value; break }
+            }
+            if ($PublicBase) { break }
+            $text = ''
+            foreach ($f in @($cfErr, $cfOut)) { if (Test-Path $f) { $text += (Get-Content $f -Raw -ErrorAction SilentlyContinue) } }
+            $rateLimited = $text -match 'status 429'
+            if ($attempt -ge 4) { break }
+            Say 'cloudflared log:' 'DarkGray'; Tail $cfErr 5
+            Kill-Tree $tunnel
+            Start-Sleep -Milliseconds 500
+            if ($rateLimited) {
+                $wait = 20 * $attempt
+                Say "Cloudflare is rate-limiting free quick tunnels right now (HTTP 429). Retrying in $wait s ($attempt/3)..." 'Yellow'
+            } else {
+                $wait = 5
+                Say "The tunnel did not come up, retrying in $wait s ($attempt/3)..." 'Yellow'
+            }
+            Start-Sleep -Seconds $wait
+        }
+        if (-not $PublicBase) {
+            Say 'cloudflared log:' 'Yellow'; Tail $cfErr; Tail $cfOut
+            if ($rateLimited) { Fail 'Cloudflare is rate-limiting quick tunnels from your internet connection. Wait 5-10 minutes and start again.' }
+            Fail 'Could not open the tunnel. Check your internet connection / firewall and try again.'
+        }
     }
 
     # wait until the public URL actually answers (DNS can take a few seconds)
@@ -407,7 +486,8 @@ try {
     Write-Host "  $FullUrl" -ForegroundColor White -BackgroundColor DarkGreen
     Write-Host ''
     Write-Host '  (already copied to your clipboard)' -ForegroundColor Green
-    if (-not $live) { Write-Host '  Note: the URL may need ~30 more seconds before it works.' -ForegroundColor Yellow }
+    if (-not $live -and $OwnTunnel) { Write-Host '  Note: the link does not answer yet. Check in Cloudflare that your domain is Active and that the public hostname created its DNS record.' -ForegroundColor Yellow }
+    elseif (-not $live) { Write-Host '  Note: the URL may need ~30 more seconds before it works.' -ForegroundColor Yellow }
     Write-Host '============================================================' -ForegroundColor Green
     Write-Host ''
     Write-Host '  Keep this window open while the agent works.' -ForegroundColor Gray

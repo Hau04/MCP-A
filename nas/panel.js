@@ -14,6 +14,9 @@
  *   RUN_AS           empty = root on the NAS (full control); or a NAS user name (runs as that user)
  *   MCPA_DATA        default /opt/mcp-a  (MUST be bind-mounted at the SAME path on the host)
  *   AUTO_STOP_DEFAULT minutes preselected in the auto-stop menu (default 180, 0 = never)
+ *   TUNNEL_TOKEN     optional: token of YOUR Cloudflare tunnel -> the link uses your own domain instead of a
+ *                    random trycloudflare one (the tunnel's public hostname must point to HTTP 127.0.0.1:3006)
+ *   TUNNEL_HOSTNAME  optional: the public hostname to show (normally read from the tunnel's settings)
  *   Test/CI only: MCPA_HOST_EXEC=none (run Desktop Commander inside the container), MCPA_NO_TUNNEL=1
  */
 'use strict';
@@ -30,6 +33,14 @@ const DATA = process.env.MCPA_DATA || '/opt/mcp-a';
 const RUN_AS = (process.env.RUN_AS || '').trim();
 const HOST_EXEC = (process.env.MCPA_HOST_EXEC || 'nsenter').trim();
 const NO_TUNNEL = process.env.MCPA_NO_TUNNEL === '1';
+// Own Cloudflare tunnel (optional). The token is a secret: keep it out of the environment that the
+// proxy / npm / Desktop Commander inherit - only cloudflared gets it, and via env (not argv: pid: host
+// would show it in the NAS's process list).
+const TUNNEL_TOKEN = (process.env.TUNNEL_TOKEN || '').trim();
+delete process.env.TUNNEL_TOKEN;
+const TUNNEL_HOSTNAME = (process.env.TUNNEL_HOSTNAME || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+const TUNNEL_PORT = parseInt(process.env.TUNNEL_PORT || '3006', 10);
+const OWN_TUNNEL = !!TUNNEL_TOKEN;
 const ALLOW_CHROME = process.env.ALLOW_CHROME_DOWNLOAD === '1';
 const AUTO_STOP_DEFAULT = parseInt(process.env.AUTO_STOP_DEFAULT || '180', 10);
 const APP = path.resolve(__dirname, '..');
@@ -258,13 +269,16 @@ function chromeSetting() {
   } catch (e) { log('WARNING: could not change the Chrome download setting: ' + e.message); }
 }
 
-async function startProxy(secretPath) {
+async function startProxy(secretPath, fixedPort = 0) {
   st.step = 'Starting the MCP proxy';
   const dcArgv = hostArgv([HOST_NODE, DC_JS]);
   const cfg = { mcpServers: { 'desktop-commander': { command: dcArgv[0], args: dcArgv.slice(1) } } };
   const cfgFile = path.join(DATA, 'mcp-config.json');
   fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2), { mode: 0o600 });
-  const port = await freePort(3006);
+  const port = fixedPort || await freePort(3006);
+  if (fixedPort && (await freePort(fixedPort)) !== fixedPort) {
+    throw new Error(`Port ${fixedPort} is already in use inside the container, but your Cloudflare tunnel points to it.`);
+  }
   proxyProc = spawn(process.execPath, [PROXY_JS, '--config', cfgFile, '--outputTransport', 'streamableHttp',
     '--host', '127.0.0.1', '--port', String(port), '--streamableHttpPath', secretPath, '--healthEndpoint', '/healthz', '--logLevel', 'info'],
   { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PANEL_PASSWORD: '' } });
@@ -325,6 +339,75 @@ async function startTunnel(port, token) {
   throw new Error('Could not open a Cloudflare quick tunnel (rate limit or network). Wait a few minutes and press Start again.');
 }
 
+// ------------------------------------------------------------------ own Cloudflare tunnel
+function tunnelTokenInfo(t) {
+  // a tunnel token is base64 of {"a": account tag, "t": tunnel id, "s": secret}
+  try {
+    const j = JSON.parse(Buffer.from(t, 'base64').toString('utf8'));
+    return j && j.a && j.t && j.s ? { tunnelId: String(j.t) } : null;
+  } catch { return null; }
+}
+// "INF Updated to new configuration config="{\"ingress\":[{\"hostname\":\"mcp.example.com\",...,\"service\":\"http://127.0.0.1:3006\"},...]}" version=3"
+// -> [{hostname, service}];  [] for config=null (no public hostname yet);  null if not that line
+function parseIngress(line) {
+  if (/config=null\b/.test(line)) return [];
+  const m = line.match(/config="((?:[^"\\]|\\.)*)"/);
+  if (!m) return null;
+  try {
+    const cfg = JSON.parse(JSON.parse('"' + m[1] + '"'));
+    return ((cfg && cfg.ingress) || []).filter((r) => r && r.hostname)
+      .map((r) => ({ hostname: String(r.hostname).toLowerCase(), service: String(r.service || '') }));
+  } catch { return null; }
+}
+function servicePort(svc) {
+  const m = String(svc).match(/^(https?):\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::(\d+))?\/?$/i);
+  if (!m) return null;
+  return m[2] ? parseInt(m[2], 10) : (m[1].toLowerCase() === 'https' ? 443 : 80);
+}
+async function startOwnTunnel(port, token) {
+  st.step = 'Connecting your Cloudflare tunnel';
+  const info = tunnelTokenInfo(TUNNEL_TOKEN);
+  if (!info) throw new Error('TUNNEL_TOKEN is not a valid Cloudflare tunnel token. Copy it again: Cloudflare > Zero Trust > Networks > Tunnels > your tunnel > Edit > the long value after "--token".');
+  const cfEnv = { ...process.env, PANEL_PASSWORD: '', TUNNEL_TOKEN };
+  if (!cfEnv.SSL_CERT_FILE) cfEnv.SSL_CERT_FILE = caBundle();
+  let connected = -1, rules = null, refused = '', certError = false;
+  tunnelProc = spawn(CF_BIN, ['tunnel', '--no-autoupdate', 'run'], { detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: cfEnv });
+  pipeLog(tunnelProc, 'cloudflared', (line) => {
+    if (/x509|certificate signed by unknown authority|tls: failed to verify/.test(line)) certError = true;
+    if (/Registered tunnel connection/.test(line) && connected < 0) connected = Date.now();
+    if (/Updated to new configuration/.test(line)) { const r = parseIngress(line); if (r) rules = r; }
+    const e = line.match(/Provided Tunnel token is not valid|Unauthorized[^"]*|Failed to get tunnel|Invalid tunnel secret|tunnel not found/i);
+    if (e && !refused) refused = e[0];
+  });
+  const tp = tunnelProc;
+  // the settings (public hostnames) arrive right after the first connection; give them 10 s
+  for (let i = 0; i < 60 && tp.exitCode === null && !refused && !certError; i++) {
+    if (connected > 0 && (rules !== null || Date.now() - connected > 10000)) break;
+    await sleep(1000);
+  }
+  if (token !== startToken) return null;
+  const bail = async (msg) => { await killGroup(tp); throw new Error(msg); };
+  if (certError) await bail('cloudflared cannot verify HTTPS certificates (x509). Your network may intercept HTTPS (antivirus / router / proxy). Details in /opt/mcp-a/logs/cloudflared.log');
+  if (refused) await bail(`Cloudflare refused TUNNEL_TOKEN ("${refused}"). The tunnel was deleted or the token is incomplete - copy it again from Zero Trust > Networks > Tunnels.`);
+  if (connected < 0) await bail('Your Cloudflare tunnel did not connect within 60 s. Details in /opt/mcp-a/logs/cloudflared.log');
+  const want = `HTTP 127.0.0.1:${port}`;
+  let host = TUNNEL_HOSTNAME;
+  if (!host) {
+    const mine = (rules || []).filter((r) => servicePort(r.service) === port && !r.hostname.includes('*'));
+    if (mine.length) {
+      host = mine[0].hostname;
+      if (mine.length > 1) log(`Several public hostnames of your tunnel point to port ${port}; using ${host}`);
+    } else if (rules && rules.length) {
+      await bail(`Your tunnel's public hostname ${rules[0].hostname} points to "${rules[0].service}". In Cloudflare change its service to ${want} (or set TUNNEL_HOSTNAME).`);
+    } else {
+      await bail(`Your tunnel has no public hostname yet. In Cloudflare: Zero Trust > Networks > Tunnels > your tunnel > Public Hostname > Add: your subdomain + domain, service ${want}.`);
+    }
+  }
+  log(`Tunnel ${info.tunnelId.slice(0, 8)}... connected - your domain: ${host}`);
+  tp.on('exit', (c) => { log(`cloudflared exited (${c})`); if (st.status === 'running') fail('The tunnel closed unexpectedly. Press Start again.'); });
+  return 'https://' + host;
+}
+
 // ------------------------------------------------------------------ start / stop
 async function start(autoStopMin) {
   if (st.status === 'starting' || st.status === 'running') return;
@@ -336,13 +419,16 @@ async function start(autoStopMin) {
     if (token !== startToken) return;
     await checkHost();
     const secretPath = '/mcp-' + crypto.randomBytes(24).toString('hex');
-    const port = await startProxy(secretPath);
+    const own = OWN_TUNNEL && !NO_TUNNEL;
+    const port = await startProxy(secretPath, own ? TUNNEL_PORT : 0);
     let base = `http://127.0.0.1:${port}`;
     if (!NO_TUNNEL) {
-      base = await startTunnel(port, token);
+      base = own ? await startOwnTunnel(port, token) : await startTunnel(port, token);
       if (!base) return; // stopped meanwhile
       st.step = 'Waiting for the link to go live';
-      for (let i = 0; i < 20 && !(await httpOk(base + '/healthz')); i++) await sleep(2000);
+      let live = false;
+      for (let i = 0; i < (own ? 15 : 20) && !(live = await httpOk(base + '/healthz')); i++) await sleep(2000);
+      if (own && !live) log(`WARNING: ${base} does not answer yet. Check in Cloudflare that the domain is Active and that the public hostname created its DNS record (a CNAME to <tunnel-id>.cfargotunnel.com).`);
     }
     if (token !== startToken) return;
     Object.assign(st, { status: 'running', url: base + secretPath, startedAt: Date.now(), step: null });
@@ -350,7 +436,7 @@ async function start(autoStopMin) {
       st.autoStopAt = Date.now() + autoStopMin * 60000;
       autoStopTimer = setTimeout(() => { log('Auto-stop time reached'); stop(); }, autoStopMin * 60000);
     }
-    log('CONNECTED - temporary link is ready');
+    log(own ? 'CONNECTED - the link on your domain is ready' : 'CONNECTED - temporary link is ready');
   } catch (e) {
     if (token === startToken) await fail(e.message || String(e));
   }
@@ -408,7 +494,7 @@ function statusJson() {
   return {
     version: VERSION, status: st.status, url: st.url, step: st.step, error: st.error,
     startedAt: st.startedAt, autoStopAt: st.autoStopAt, now: Date.now(),
-    runAs: RUN_AS || 'root', host: st.host, autoStopDefault: AUTO_STOP_DEFAULT,
+    runAs: RUN_AS || 'root', host: st.host, autoStopDefault: AUTO_STOP_DEFAULT, ownDomain: OWN_TUNNEL,
     log: ring.slice(-60).map(maskUrl),
   };
 }
@@ -529,7 +615,7 @@ async function api(p,body){const r=await fetch(p,{method:body===undefined?'GET':
 function fmt(ms){if(ms<0)ms=0;const m=Math.floor(ms/60000),h=Math.floor(m/60);return h?h+'h '+(m%60)+'m':m+'m';}
 function render(s){
  $('pill').className='pill s-'+s.status;$('pill').textContent=s.status.toUpperCase();
- $('step').textContent=s.step||(s.status==='stopped'?'Not connected. Press Start to create a temporary link.':'');
+ $('step').textContent=s.step||(s.status==='stopped'?(s.ownDomain?'Not connected. Press Start to open the link on your domain.':'Not connected. Press Start to create a temporary link.'):'');
  $('error').style.display=s.error?'block':'none';$('error').textContent=s.error||'';
  const run=s.status==='running'&&s.url;$('running').style.display=run?'block':'none';$('msgcard').style.display=run?'block':'none';
  if(run){$('url').textContent=s.url;if(s.url!==lastUrl){lastUrl=s.url;$('msg').value='Clone https://github.com/Hau04/MCP-A into your workspace, run \`bash agent/bootstrap.sh\` and follow AGENTS.md.\\nHere is my bridge URL: '+s.url+'\\nTask: ';}}
@@ -557,6 +643,7 @@ async function shutdown(sig) {
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 server.listen(PORT, '0.0.0.0', () => {
-  log(`MCP-A NAS panel ${VERSION} listening on port ${PORT} (data: ${DATA}, run as: ${RUN_AS || 'root'}${HOST_EXEC === 'none' ? ', TEST MODE: no nsenter' : ''}${NO_TUNNEL ? ', TEST MODE: no tunnel' : ''})`);
+  log(`MCP-A NAS panel ${VERSION} listening on port ${PORT} (data: ${DATA}, run as: ${RUN_AS || 'root'}${HOST_EXEC === 'none' ? ', TEST MODE: no nsenter' : ''}${NO_TUNNEL ? ', TEST MODE: no tunnel' : ''}${OWN_TUNNEL ? ', tunnel: your own Cloudflare tunnel' : ''})`);
+  if (OWN_TUNNEL && !tunnelTokenInfo(TUNNEL_TOKEN)) log('WARNING: TUNNEL_TOKEN does not look like a Cloudflare tunnel token - Start will fail. Copy it again from Cloudflare.');
   log(`Open http://<NAS-IP>:${PORT} (or your own domain) and press Start.`);
 });

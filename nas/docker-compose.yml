@@ -4,6 +4,9 @@
 # What it does: a small control page (port 3700). Press Start -> it creates a temporary
 # https://<words>.trycloudflare.com link that lets an AI chat control this NAS (files + commands)
 # until you press Stop (or the auto-stop timer ends).
+# Own domain instead (e.g. https://mcp.example.com/mcp-...): put your Cloudflare tunnel token in
+# TUNNEL_TOKEN below. Use a NEW tunnel just for MCP-A. Guide:
+# https://github.com/Hau04/MCP-A/blob/main/docs/custom-domain.md
 #
 # privileged + pid: host are REQUIRED: they let the AI's tools step out of the container and work
 # on the NAS itself (all files, Docker, packages, services). Only run this if you want that.
@@ -22,6 +25,8 @@ services:
       AUTO_STOP_DEFAULT: "180"      # minutes preselected for auto-stop (0 = never)
       MCPA_VERSION: "latest"        # "latest" = update on every container restart; or pin e.g. "v1.1.2"
       ALLOW_CHROME_DOWNLOAD: "0"    # "1" = let Desktop Commander download Chrome (~300 MB) so the AI can make PDFs
+      TUNNEL_TOKEN: ""              # optional: token of YOUR Cloudflare tunnel (public hostname -> HTTP 127.0.0.1:3006). Empty = trycloudflare link
+      TUNNEL_HOSTNAME: ""           # optional: only if that tunnel has several hostnames, e.g. "mcp.example.com"
       TZ: "Asia/Kuala_Lumpur"
     volumes:
       - /opt/mcp-a:/opt/mcp-a       # MUST be the same path on both sides (the NAS runs tools from it)

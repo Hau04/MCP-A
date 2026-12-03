@@ -15,6 +15,8 @@ AI chat ──► https://random.trycloudflare.com/mcp-<secret> ──► contai
 
 You don't need SSH, a terminal, a router port-forward or a Cloudflare account. The link goes out through Cloudflare, so it also works when the NAS is behind CGNAT.
 
+**Own domain:** if your domain is on Cloudflare, put a tunnel token in `TUNNEL_TOKEN` and the link becomes `https://mcp.your-domain.com/mcp-<secret>`. See [`docs/custom-domain.md`](../docs/custom-domain.md).
+
 ---
 
 ## 1. Install (once, about 5 minutes)
@@ -79,7 +81,8 @@ fnOS's Docker runs as root. With these two lines, the panel uses `nsenter` to st
 | Port 3700 already used | Change the **left** number only: `"3800:3700"`, then open `:3800`. |
 | Remove completely | Stop and delete the compose project. Then delete the folder `/opt/mcp-a` with the fnOS file manager (enable showing system folders) or with any file tool. |
 | Start fails | The error and the last log lines are shown on the page. Full logs are in `/opt/mcp-a/logs/` (`panel.log`, `proxy.log`, `cloudflared.log`). |
-| "Cloudflare is rate-limiting quick tunnels (HTTP 429)" | trycloudflare limits how often new links can be made. Wait a minute and press Start again. |
+| "Cloudflare is rate-limiting quick tunnels (HTTP 429)" | trycloudflare limits how often new links can be made. Wait a minute and press Start again, or use [your own domain](../docs/custom-domain.md). |
+| Own domain: "Cloudflare refused TUNNEL_TOKEN", "no public hostname", "points to …" | See [`docs/custom-domain.md` → Problems](../docs/custom-domain.md#problems). |
 | Chrome / PDFs | Desktop Commander would download Chrome (~300 MB) on every Start just for its PDF tool, so MCP-A blocks that. To let the AI make PDFs, set `ALLOW_CHROME_DOWNLOAD: "1"` and restart. Chrome then goes to `~/.claude-server-commander/puppeteer-cache` (delete that folder to free the space). |
 | "Cannot run commands on the NAS" | `privileged: true` or `pid: host` is missing, or the volume isn't exactly `/opt/mcp-a:/opt/mcp-a`. |
 

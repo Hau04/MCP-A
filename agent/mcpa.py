@@ -8,7 +8,8 @@ control the user's own PC through the MCP-A bridge:
     agent sandbox --HTTPS--> Cloudflare quick tunnel --> MCP proxy (127.0.0.1) --> MCP server on the PC
 
 The user starts the bridge on their PC (windows/START-MCP-FULL.bat or linux/start-mcp.sh)
-and pastes a URL like  https://xxxx.trycloudflare.com/mcp-<48 hex chars>  into the chat.
+and pastes a URL like  https://xxxx.trycloudflare.com/mcp-<48 hex chars>  into the chat
+(or https://<their own domain>/mcp-<48 hex chars> when they use their own Cloudflare tunnel).
 
 Commands (run `python3 agent/mcpa.py <cmd> -h` for details):
     connect URL          remember the URL (in /tmp only), detect OS + mode, print a summary
@@ -61,7 +62,8 @@ REQUEST_TIMEOUT = 95          # Cloudflare quick tunnels cut requests at ~100 s
 POLL_MS = 20000               # how long each start/read call waits on the PC
 CHUNK = 60000                 # base64 chars per write_file call (proxy body limit is 100 kB)
 MAX_TRANSFER = 50 * 1024 * 1024
-URL_RE = re.compile(r"^https://[a-z0-9-]+\.trycloudflare\.com/mcp-[0-9a-f]{16,}$")
+# https://<words>.trycloudflare.com/mcp-<hex>  or, with your own Cloudflare tunnel, https://<your.domain>/mcp-<hex>
+URL_RE = re.compile(r"^https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}/mcp-[0-9a-f]{16,}$")
 
 
 # --------------------------------------------------------------------------- utils
@@ -700,7 +702,8 @@ def cmd_connect(a):
     url = re.sub(r"[)\].,;]+$", "", url)
     if not URL_RE.match(url):
         if not a.force:
-            die("that does not look like an MCP-A URL (https://<words>.trycloudflare.com/mcp-<hex>). "
+            die("that does not look like an MCP-A URL (https://<words>.trycloudflare.com/mcp-<hex> "
+                "or https://<your.domain>/mcp-<hex>). "
                 "Use --force to connect anyway.")
     run_async(_connect(url))
 
@@ -1040,7 +1043,7 @@ def main():
 
     s = sub.add_parser("connect", help="connect to the URL the user pasted")
     s.add_argument("url")
-    s.add_argument("--force", action="store_true", help="accept a URL that is not *.trycloudflare.com/mcp-<hex>")
+    s.add_argument("--force", action="store_true", help="accept a URL that is not https://<host>/mcp-<hex>")
     s.set_defaults(func=cmd_connect)
 
     sub.add_parser("status", help="show connection status").set_defaults(func=cmd_status)

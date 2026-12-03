@@ -116,6 +116,9 @@ jobs:
       - name: Real quick tunnel from inside the image (CA certificates, cloudflared)
         if: matrix.run_as == ''
         run: SMOKE_TUNNEL=1 bash scripts/nas-smoke.sh
+      - name: Own Cloudflare tunnel with a fake TUNNEL_TOKEN (clear error, token never leaks)
+        if: matrix.run_as == ''
+        run: SMOKE_OWN_TUNNEL=1 bash scripts/nas-smoke.sh
       - uses: actions/upload-artifact@v4
         if: matrix.run_as == ''
         with:
