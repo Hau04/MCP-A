@@ -13,7 +13,7 @@ MCP-A gives an AI the same power over your computer as you have at your keyboard
 | NAS mode is root on purpose | `nas/docker-compose.yml` is `privileged` + `pid: host`: the AI's tools run **on the NAS as root** (that's the "full control" mode). The control page needs a password (sha-256 compared in constant time, session cookie `HttpOnly; SameSite=Strict`, `Secure` behind HTTPS, 5 wrong tries → 10 min lock, state-changing calls need a custom header). Nothing runs until **Start**; **Stop** or auto-stop (default 3 h) closes the tunnel. | Use a long `PANEL_PASSWORD`. Don't port-forward 3700 without it. Set `RUN_AS: "<user>"` to limit the AI to one NAS user. Press Stop when done. |
 | Own-domain tunnel token (optional `TUNNEL_TOKEN`) | Given only to `cloudflared` (its environment): not logged, not on a command line, not in the environment of the proxy or the AI's tools. Only the hostname is fixed; the `/mcp-<secret>` path is still new on every Start, and Stop takes the tunnel offline. A FULL-mode AI could still read the `.bat` / compose file, like any other file of yours. | Use a tunnel made only for MCP-A ([custom-domain.md](custom-domain.md)). If the token leaks: Cloudflare → the tunnel → Refresh token. |
 | Eavesdropping | HTTPS from the AI sandbox to Cloudflare; cloudflared ↔ Cloudflare is an encrypted outbound tunnel. | — |
-| Supply chain | Node packages pinned with a lockfile (`npm ci` verifies integrity hashes). Node.js download on Linux is SHA-256 checked. cloudflared comes from winget / Cloudflare's GitHub releases. | Run `-Update` / `--update` only when you want new versions. |
+| Supply chain | Node packages pinned with a lockfile (`npm ci` verifies integrity hashes) and installed with `--ignore-scripts`, so no package install script ever runs. Node.js download on Linux is SHA-256 checked. cloudflared comes from winget / Cloudflare's GitHub releases. | Run `-Update` / `--update` only when you want new versions. |
 
 ## What the safety guard is — and isn't
 
@@ -29,7 +29,7 @@ Quick tunnels pass through Cloudflare's network (TLS terminates at Cloudflare). 
 
 ## Telemetry
 
-Desktop Commander has optional telemetry; `mcpa connect` switches it off (`telemetryEnabled=false`) on first connect and reports that it did.
+Desktop Commander has optional telemetry; `mcpa connect` switches it off (`telemetryEnabled=false`) on first connect and reports that it did. MCP-A also starts it with `--no-onboarding`, so it never opens its marketing welcome page in your browser.
 
 ## Cleaning up
 

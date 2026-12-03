@@ -233,10 +233,12 @@ HAVE="$(cat "$RUNTIME/.mcpa-installed" 2>/dev/null || true)"
 if [ "$UPDATE" = 1 ] || [ "$WANT" != "$HAVE" ] || [ ! -f "$PROXY_JS" ] || [ ! -f "$DC_JS" ] || [ ! -f "$FS_JS" ]; then
   warn "Installing packages into $RUNTIME (first time / after an update, a few minutes)..."
   # skip the ~150 MB headless Chrome download (only used by the optional write_pdf tool)
+  # --ignore-scripts: no package install scripts run (blocks install-time malware and
+  # Desktop Commander's install ping; nothing MCP-A uses needs them)
   export PUPPETEER_SKIP_DOWNLOAD=1 PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=1
   if [ "$WANT" != "embedded-1.0.0" ]; then
     cp "$REPO_RT/package.json" "$REPO_RT/package-lock.json" "$RUNTIME/"
-    ( cd "$RUNTIME" && "$NPM" ci --no-audit --no-fund --loglevel=error ) || die "npm ci failed"
+    ( cd "$RUNTIME" && "$NPM" ci --ignore-scripts --no-audit --no-fund --loglevel=error ) || die "npm ci failed"
   else
     # running this script on its own (not from a clone of the repo): use the same pins
     cat > "$RUNTIME/package.json" <<'JSON'
@@ -252,7 +254,7 @@ if [ "$UPDATE" = 1 ] || [ "$WANT" != "$HAVE" ] || [ ! -f "$PROXY_JS" ] || [ ! -f
 }
 JSON
     rm -f "$RUNTIME/package-lock.json"
-    ( cd "$RUNTIME" && "$NPM" install --no-audit --no-fund --loglevel=error ) || die "npm install failed"
+    ( cd "$RUNTIME" && "$NPM" install --ignore-scripts --no-audit --no-fund --loglevel=error ) || die "npm install failed"
   fi
   echo "$WANT" > "$RUNTIME/.mcpa-installed"
 fi
@@ -266,7 +268,7 @@ else SECRET="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"; fi
 MCP_PATH="/mcp-$SECRET"
 if [ "$MODE" = full ]; then
   MCPA_NODE="$NODE" MCPA_JS="$DC_JS" "$NODE" -e '
-    const c={mcpServers:{"desktop-commander":{command:process.env.MCPA_NODE,args:[process.env.MCPA_JS]}}};
+    const c={mcpServers:{"desktop-commander":{command:process.env.MCPA_NODE,args:[process.env.MCPA_JS,"--no-onboarding"]}}};
     process.stdout.write(JSON.stringify(c,null,2));' > "$CONFIG"
 else
   MCPA_NODE="$NODE" MCPA_JS="$FS_JS" "$NODE" -e '
