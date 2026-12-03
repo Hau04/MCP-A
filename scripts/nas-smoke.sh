@@ -53,8 +53,9 @@ if [ -n "$TT" ]; then
   for _ in $(seq 1 100); do
     S="$(curl -s -b "$J" $B/api/status)"
     st="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["status"])' "$S")"
-    # while cloudflared runs: only cloudflared itself may hold the token
-    for p in $(pgrep -f 'cloudflared|superassistant-proxy|desktop-commander|panel.js' || true); do
+    # while cloudflared runs: of the processes the panel starts, only cloudflared may hold the token
+    # (the panel's own /proc/PID/environ always shows the container env Docker started it with)
+    for p in $(pgrep -f 'cloudflared|superassistant-proxy|desktop-commander' || true); do
       if sudo cat "/proc/$p/environ" 2>/dev/null | tr '\0' '\n' | grep -q "^TUNNEL_TOKEN=$T16"; then
         sudo grep -q cloudflared "/proc/$p/comm" || fail "token visible in the env of $(sudo cat "/proc/$p/comm")"
         seen=1
