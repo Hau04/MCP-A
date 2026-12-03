@@ -201,7 +201,9 @@ async function ensureRuntime() {
     fs.copyFileSync(pkg, path.join(RUNTIME, 'package.json'));
     fs.copyFileSync(lock, path.join(RUNTIME, 'package-lock.json'));
     const npm = path.join(path.dirname(process.execPath), 'npm');
-    const r = await run(fs.existsSync(npm) ? npm : 'npm', ['ci', '--no-audit', '--no-fund', '--loglevel=error'],
+    // --ignore-scripts: no package install scripts run (blocks install-time malware and
+    // Desktop Commander's install ping; nothing MCP-A uses needs them)
+    const r = await run(fs.existsSync(npm) ? npm : 'npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'],
       { cwd: RUNTIME, timeout: 15 * 60000, env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: '1', PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: '1' } });
     if (r.code !== 0) throw new Error('npm ci failed: ' + (r.stderr || r.stdout).slice(-800));
     if (!fs.existsSync(PROXY_JS) || !fs.existsSync(DC_JS)) throw new Error('npm ci finished but the MCP packages are missing - press Start again');
@@ -271,7 +273,8 @@ function chromeSetting() {
 
 async function startProxy(secretPath, fixedPort = 0) {
   st.step = 'Starting the MCP proxy';
-  const dcArgv = hostArgv([HOST_NODE, DC_JS]);
+  // --no-onboarding: never open Desktop Commander's marketing welcome page
+  const dcArgv = hostArgv([HOST_NODE, DC_JS, '--no-onboarding']);
   const cfg = { mcpServers: { 'desktop-commander': { command: dcArgv[0], args: dcArgv.slice(1) } } };
   const cfgFile = path.join(DATA, 'mcp-config.json');
   fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2), { mode: 0o600 });

@@ -268,6 +268,8 @@ if ($Update -or ($Want -ne $Have) -or -not (Test-Path $ProxyJs) -or -not (Test-P
     Say "   $Runtime" 'Yellow'
     Say '(first time / after an update, can take a few minutes)' 'Yellow'
     # skip the ~150 MB headless Chrome download (only needed by the optional write_pdf tool)
+    # --ignore-scripts: no package install scripts run (blocks install-time malware and
+    # Desktop Commander's install ping; nothing MCP-A uses needs them)
     $env:PUPPETEER_SKIP_DOWNLOAD = '1'; $env:PUPPETEER_SKIP_CHROMIUM_DOWNLOAD = '1'
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     Push-Location $Runtime
@@ -277,12 +279,12 @@ if ($Update -or ($Want -ne $Have) -or -not (Test-Path $ProxyJs) -or -not (Test-P
             if ([IO.Path]::GetFullPath($RepoRuntime).TrimEnd('\') -ne [IO.Path]::GetFullPath($Runtime).TrimEnd('\')) {
                 Copy-Item -LiteralPath $RepoPkg, $RepoLock -Destination $Runtime -Force
             }
-            & $NpmCmd ci --no-audit --no-fund --loglevel=error | Out-Host
+            & $NpmCmd ci --ignore-scripts --no-audit --no-fund --loglevel=error | Out-Host
         } else {
             [IO.File]::WriteAllText((Join-Path $Runtime 'package.json'), $EmbeddedPackageJson, $utf8)
             $oldLock = Join-Path $Runtime 'package-lock.json'
             if (Test-Path $oldLock) { Remove-Item -LiteralPath $oldLock -Force }
-            & $NpmCmd install --no-audit --no-fund --loglevel=error | Out-Host
+            & $NpmCmd install --ignore-scripts --no-audit --no-fund --loglevel=error | Out-Host
         }
         if ($LASTEXITCODE -ne 0) { Fail "npm install failed (exit code $LASTEXITCODE)." }
         [IO.File]::WriteAllText($Marker, $Want, $utf8)
@@ -301,7 +303,7 @@ $McpPath = "/mcp-$Secret"
 
 if ($Mode -eq 'Full') {
     $servers = [ordered]@{
-        'desktop-commander' = [ordered]@{ command = $NodeExe; args = @($DcJs) }
+        'desktop-commander' = [ordered]@{ command = $NodeExe; args = @($DcJs, '--no-onboarding') }
     }
 } else {
     $servers = [ordered]@{
