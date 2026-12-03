@@ -110,6 +110,22 @@ $M disconnect
 ### FILES mode
 Only `read`, `write`, `upload`/`download` (text files only) and `tools`/`call` work, and only inside the shared folders (`connect` lists them). If the task needs commands or binary files, ask the user to restart with the FULL launcher.
 
+### Chrome (Windows bridges)
+If `connect` shows `browser : Chrome control available`, the `chrome-devtools.*` tools drive **the user's own everyday Chrome**: their real tabs, logged in to everything (mail, bank, shops). Chrome is visible on their screen.
+```bash
+$M call list_pages '{}'                                   # page ids; every page tool needs "pageId"
+$M call new_page '{"url":"https://example.com"}'          # open a NEW tab (don't take over the user's tabs)
+$M call take_snapshot '{"pageId":2}'                      # page as text, with uid=… for click / fill
+$M call click '{"pageId":2,"uid":"1_7"}'
+$M call fill '{"pageId":2,"uid":"1_9","value":"hello"}'
+$M call take_screenshot '{"pageId":2}'                    # image is saved in YOUR sandbox; open it there
+$M tools -v | grep -A2 chrome-devtools                     # all browser tools and their arguments
+```
+* "Could not connect to Chrome" → ask the user to open Chrome, go to `chrome://inspect/#remote-debugging`, turn it on, and click **Allow** when Chrome asks.
+* §3.2 applies to websites too. **Ask first** before anything that acts as the user: sending a message/e-mail/post, buying or paying, submitting forms, accepting/declining, changing account or security settings, deleting anything online. Reading pages and filling (not sending) forms is fine.
+* Don't open password managers, saved cards, cookies or accounts the task doesn't need. Close only tabs you opened.
+* Browser file tools (screenshots to a path, `upload_file`) are limited to the PC's temp folder. In FILES mode `file://` pages are blocked.
+
 ## 5. Platform notes
 
 **Windows (PowerShell 5.1, not admin)**

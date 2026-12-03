@@ -7,6 +7,9 @@
   Modes
     Full  : Desktop Commander = read/write ANY file + run terminal commands (PowerShell/cmd)
     Files : Filesystem server = read/write files ONLY inside the folders you pass (no commands)
+    Both  : Chrome DevTools MCP = control YOUR everyday Chrome (all your logins), only when the
+            agent uses a browser tool. One-time setup in Chrome: chrome://inspect/#remote-debugging
+            (Files mode blocks file:// pages there, so Chrome cannot open files outside the folders)
 
   Usage (normally just double-click START-MCP-FULL.bat or START-MCP-FILES.bat)
     powershell -ExecutionPolicy Bypass -File Start-MCP.ps1 -Mode Full
@@ -14,6 +17,7 @@
     add -Update to reinstall/upgrade the Node packages
     add -DataDir "D:\MCP-A-data" to keep packages, logs and settings somewhere else
       (default: this folder - the one with the .bat files; or set DATA_DIR in the .bat files)
+    add -NoChrome to leave out Chrome control
     add -TunnelToken <token> (or TUNNEL_TOKEN in the .bat files) to use YOUR Cloudflare domain instead
       of a random trycloudflare link - guide: https://github.com/Hau04/MCP-A/blob/main/docs/custom-domain.md
 
@@ -30,7 +34,8 @@ param(
     [string]$TunnelToken,
     [string]$TunnelHostname,
     [switch]$Update,
-    [switch]$Yes
+    [switch]$Yes,
+    [switch]$NoChrome
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,6 +55,17 @@ $EmbeddedPackageJson = @'
     "@wonderwhy-er/desktop-commander": "0.3.4"
   },
   "overrides": { "puppeteer": "24.43.1" }
+}
+'@
+# Chrome control (Windows only) - own folder so the shared runtime\ (also used by the NAS) stays as is.
+# Pinned in runtime-chrome\package.json + package-lock.json next to this script.
+$EmbeddedChromePackageJson = @'
+{
+  "name": "mcp-a-runtime-chrome",
+  "private": true,
+  "dependencies": {
+    "chrome-devtools-mcp": "1.15.0"
+  }
 }
 '@
 # ---------------- data folder (packages, logs, settings, cloudflared.exe) ----------------
@@ -158,6 +174,7 @@ if ($Mode -eq 'Full') {
     Say 'FULL ACCESS MODE' 'Red'
     Say ' - The agent can read, create, edit, move and delete ANY file your user account can access.' 'Red'
     Say ' - The agent can run ANY terminal command (install software, start/stop programs, etc.).' 'Red'
+    if (-not $NoChrome) { Say ' - The agent can use YOUR Chrome: every site you are logged in to (mail, bank, shops...).' 'Red' }
     Say ' - Anyone who gets the URL printed below gets the same power. Never share it with anyone else.' 'Red'
     Say ' - Access ends the moment you press Q or close this window.' 'Red'
     if (-not $Yes) {
@@ -186,6 +203,10 @@ if ($Mode -eq 'Full') {
     if ($Folders.Count -eq 0) { Fail 'None of the folders exist.' }
     Say 'The agent will be able to read/write files ONLY inside:' 'Green'
     $Folders | ForEach-Object { Say "   $_" 'Green' }
+    if (-not $NoChrome) {
+        Say 'It can also use YOUR Chrome: every site you are logged in to (mail, bank, shops...).' 'Yellow'
+        Say '(Start with -NoChrome to leave that out.)' 'DarkGray'
+    }
 }
 
 # ---------------- Node.js ----------------
@@ -293,6 +314,64 @@ if ($Update -or ($Want -ne $Have) -or -not (Test-Path $ProxyJs) -or -not (Test-P
 foreach ($f in @($ProxyJs, $DcJs, $FsJs)) { if (-not (Test-Path $f)) { Fail "Missing file after install: $f  (try running with -Update)" } }
 Say 'Packages ready.' 'Green'
 
+# ---------------- Chrome control (optional, Windows only) ----------------
+# chrome-devtools-mcp attaches to the user's running Chrome (--autoConnect) the first time the agent
+# uses a browser tool. Nothing is started now. A failed install only turns Chrome control off.
+$ChromeJs = ''
+if (-not $NoChrome) {
+    Step 'Checking Chrome control'
+    $ChromeRuntime = Join-Path $Home2 'runtime-chrome'
+    $ChromeJsPath  = Join-Path $ChromeRuntime 'node_modules\chrome-devtools-mcp\out\Default\gen\src\bin\chrome-devtools-mcp.js'
+    $RepoChrome    = Join-Path $PSScriptRoot 'runtime-chrome'
+    $RepoChromePkg = Join-Path $RepoChrome 'package.json'
+    $RepoChromeLock = Join-Path $RepoChrome 'package-lock.json'
+    $UseRepoChrome = (Test-Path $RepoChromePkg) -and (Test-Path $RepoChromeLock)
+    if ($UseRepoChrome) {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        [byte[]]$bytes = [IO.File]::ReadAllBytes($RepoChromePkg) + [IO.File]::ReadAllBytes($RepoChromeLock)
+        $WantC = -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+    } else {
+        $WantC = 'embedded-chrome-1.15.0'
+    }
+    $MarkerC = Join-Path $ChromeRuntime '.mcpa-installed'
+    $HaveC = if (Test-Path $MarkerC) { (Get-Content $MarkerC -Raw).Trim() } else { '' }
+    if ($Update -or ($WantC -ne $HaveC) -or -not (Test-Path $ChromeJsPath)) {
+        Say 'Installing chrome-devtools-mcp (about 13 MB, no other packages)...' 'Yellow'
+        New-Item -ItemType Directory -Force -Path $ChromeRuntime | Out-Null
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        Push-Location $ChromeRuntime
+        try {
+            if ($UseRepoChrome) {
+                if ([IO.Path]::GetFullPath($RepoChrome).TrimEnd('\') -ne [IO.Path]::GetFullPath($ChromeRuntime).TrimEnd('\')) {
+                    Copy-Item -LiteralPath $RepoChromePkg, $RepoChromeLock -Destination $ChromeRuntime -Force
+                }
+                & $NpmCmd ci --ignore-scripts --no-audit --no-fund --loglevel=error | Out-Host
+            } else {
+                [IO.File]::WriteAllText((Join-Path $ChromeRuntime 'package.json'), $EmbeddedChromePackageJson, $utf8)
+                $oldLock = Join-Path $ChromeRuntime 'package-lock.json'
+                if (Test-Path $oldLock) { Remove-Item -LiteralPath $oldLock -Force }
+                & $NpmCmd install --ignore-scripts --no-audit --no-fund --loglevel=error | Out-Host
+            }
+            if ($LASTEXITCODE -eq 0) { [IO.File]::WriteAllText($MarkerC, $WantC, $utf8) }
+        } catch {
+            Say "Chrome control install failed: $($_.Exception.Message)" 'Yellow'
+        } finally { Pop-Location }
+    }
+    if (Test-Path $ChromeJsPath) {
+        $ChromeJs = $ChromeJsPath
+        Say 'Chrome control ready (attaches to your Chrome only when the agent uses it).' 'Green'
+        $ChromeData = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'
+        if (-not (Test-Path (Join-Path $ChromeData 'DevToolsActivePort'))) {
+            Say 'To let the agent use Chrome (you can do this any time while the bridge runs):' 'Yellow'
+            Say '   1. Open Chrome and go to  chrome://inspect/#remote-debugging' 'Yellow'
+            Say '   2. Turn remote debugging ON (it stays on until you turn it off there).' 'Yellow'
+            Say '   3. When the agent first uses Chrome, Chrome asks to allow it - click Allow.' 'Yellow'
+        }
+    } else {
+        Say 'Chrome control could not be installed - continuing without it (try -Update later).' 'Yellow'
+    }
+}
+
 # ---------------- secret + config ----------------
 Step 'Creating a fresh secret and config'
 $bytes = New-Object byte[] 24
@@ -308,6 +387,20 @@ if ($Mode -eq 'Full') {
 } else {
     $servers = [ordered]@{
         'filesystem' = [ordered]@{ command = $NodeExe; args = @($FsJs) + $Folders }
+    }
+}
+if ($ChromeJs) {
+    # --autoConnect: attach to the running Chrome (default profile, visible window) - never launches one.
+    # Usage statistics, update checks and CrUX lookups (trace URLs sent to Google) are all turned off.
+    $chromeArgs = @($ChromeJs, '--autoConnect', '--no-usage-statistics', '--no-performance-crux')
+    if ($Mode -ne 'Full') {
+        # FILES mode: Chrome must not become a way to read files outside the chosen folders
+        $chromeArgs += @('--blockedUrlPattern', 'file://*', 'view-source:*')
+    }
+    $servers['chrome-devtools'] = [ordered]@{
+        command = $NodeExe
+        args    = $chromeArgs
+        env     = [ordered]@{ CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS = '1'; CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS = '1' }
     }
 }
 $config = [ordered]@{ mcpServers = $servers }

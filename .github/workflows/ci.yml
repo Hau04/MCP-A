@@ -53,7 +53,7 @@ jobs:
         run: |
           Expand-Archive MCP-A-Windows.zip -DestinationPath out
           $d = 'out\MCP-A-Windows'
-          foreach ($f in 'START-MCP-FULL.bat','START-MCP-FILES.bat','Start-MCP.ps1','README - START HERE.txt','LICENSE.txt','runtime\package.json','runtime\package-lock.json') {
+          foreach ($f in 'START-MCP-FULL.bat','START-MCP-FILES.bat','Start-MCP.ps1','README - START HERE.txt','LICENSE.txt','runtime\package.json','runtime\package-lock.json','runtime-chrome\package.json','runtime-chrome\package-lock.json') {
             if (-not (Test-Path (Join-Path $d $f))) { Write-Error "missing $f"; exit 1 }
           }
           $errors = $null
@@ -64,6 +64,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           foreach ($js in 'node_modules\@srbhptl39\mcp-superassistant-proxy\dist\index.js','node_modules\@wonderwhy-er\desktop-commander\dist\index.js','node_modules\@modelcontextprotocol\server-filesystem\dist\index.js') {
             if (-not (Test-Path $js)) { Write-Error "missing $js"; exit 1 }
+          }
+          Pop-Location
+          Push-Location "$d\runtime-chrome"
+          npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $cdm = 'node_modules\chrome-devtools-mcp\out\Default\gen\src\bin\chrome-devtools-mcp.js'
+          if (-not (Test-Path $cdm)) { Write-Error "missing $cdm"; exit 1 }
+          $help = (node $cdm --help | Out-String)
+          foreach ($flag in '--autoConnect','--usageStatistics','--performanceCrux','--blockedUrlPattern') {
+            if (-not $help.Contains($flag)) { Write-Error "chrome-devtools-mcp has no $flag option"; exit 1 }
           }
           Pop-Location
           'release zip OK on Windows'
@@ -94,6 +104,9 @@ jobs:
         env:
           PUPPETEER_SKIP_DOWNLOAD: "1"
         run: npm ci --no-audit --no-fund
+      - name: npm ci (Chrome control, Windows-only package)
+        working-directory: windows/runtime-chrome
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
   nas:
     # fnOS / Linux NAS mode: run the real docker-compose.yml and prove the AI controls the HOST
