@@ -11,6 +11,7 @@ MCP-A gives an AI the same power over your computer as you have at your keyboard
 | The AI or URL leak persists | No service, no autostart, nothing runs after you close the window / Ctrl+C / `stop`. Every start = new secret. | Don't leave the bridge running unattended (especially with `--detach` on Linux). |
 | Admin/root takeover | The bridge runs as your normal user. Windows: no admin needed. Linux: the launcher warns if started as root. | Don't run it as Administrator / with `sudo`. |
 | NAS mode is root on purpose | `nas/docker-compose.yml` is `privileged` + `pid: host`: the AI's tools run **on the NAS as root** (that's the "full control" mode). The control page needs a password (sha-256 compared in constant time, session cookie `HttpOnly; SameSite=Strict`, `Secure` behind HTTPS, 5 wrong tries → 10 min lock, state-changing calls need a custom header). Nothing runs until **Start**; **Stop** or auto-stop (default 3 h) closes the tunnel. | Use a long `PANEL_PASSWORD`. Don't port-forward 3700 without it. Set `RUN_AS: "<user>"` to limit the AI to one NAS user. Press Stop when done. |
+| Own-domain tunnel token (optional `TUNNEL_TOKEN`) | Given only to `cloudflared` (its environment): not logged, not on a command line, not in the environment of the proxy or the AI's tools. Only the hostname is fixed; the `/mcp-<secret>` path is still new on every Start, and Stop takes the tunnel offline. A FULL-mode AI could still read the `.bat` / compose file, like any other file of yours. | Use a tunnel made only for MCP-A ([custom-domain.md](custom-domain.md)). If the token leaks: Cloudflare → the tunnel → Refresh token. |
 | Eavesdropping | HTTPS from the AI sandbox to Cloudflare; cloudflared ↔ Cloudflare is an encrypted outbound tunnel. | — |
 | Supply chain | Node packages pinned with a lockfile (`npm ci` verifies integrity hashes). Node.js download on Linux is SHA-256 checked. cloudflared comes from winget / Cloudflare's GitHub releases. | Run `-Update` / `--update` only when you want new versions. |
 
@@ -24,7 +25,7 @@ MCP-A gives an AI the same power over your computer as you have at your keyboard
 
 ## What Cloudflare sees
 
-Quick tunnels pass through Cloudflare's network (TLS terminates at Cloudflare). Cloudflare's terms apply to account-less tunnels; they have no uptime guarantee. If you need more control, run your own named tunnel or another reverse proxy pointing at `127.0.0.1:<port>` and connect `mcpa` with `--force`.
+Quick tunnels pass through Cloudflare's network (TLS terminates at Cloudflare). Cloudflare's terms apply to account-less tunnels; they have no uptime guarantee. If you need more control, use your own Cloudflare tunnel and domain ([custom-domain.md](custom-domain.md)); `mcpa` accepts any `https://<host>/mcp-<hex>` link.
 
 ## Telemetry
 

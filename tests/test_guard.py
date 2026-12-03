@@ -91,9 +91,21 @@ class GuardTest(unittest.TestCase):
         for p in [r"C:\Users\u\a", r"D:\Projects\a", "/home/u/a", "/vol1/1000/docs/a", "/tmp/x"]:
             self.assertEqual(mcpa.path_reasons(p), [], p)
 
+    def test_url_shapes(self):
+        sec = "/mcp-" + "a6" * 24
+        for u in ["https://a-b-c.trycloudflare.com" + sec, "https://mcp.yhchong2014.dpdns.org" + sec,
+                  "https://mcp.example.com" + sec, "https://x.y.example.co.uk/mcp-0123456789abcdef"]:
+            self.assertTrue(mcpa.URL_RE.match(u), u)
+        for u in ["http://mcp.example.com" + sec, "https://localhost" + sec, "https://192.168.1.20" + sec,
+                  "https://mcp.example.com:8443" + sec, "https://mcp.example.com/mcp-abc",
+                  "https://mcp.example.com/mcp", "https://mcp.example.com" + sec + "/x",
+                  "https://-bad.example.com" + sec, "https://mcp.example.com/sse-" + "ab" * 24]:
+            self.assertFalse(mcpa.URL_RE.match(u), u)
+
     def test_url_masking(self):
         url = "https://a-b-c.trycloudflare.com/mcp-" + "ab" * 24
         self.assertNotIn("abab", mcpa.mask(url))
+        self.assertNotIn("abab", mcpa.mask("https://mcp.example.com/mcp-" + "ab" * 24))
 
     def test_windows_command_is_encoded(self):
         cmd = mcpa.build_command({"platform": "windows"}, "Write-Output 'hi'")

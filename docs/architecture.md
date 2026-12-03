@@ -21,6 +21,7 @@
 | `runtime/package.json` + lock | repo | Exact versions of the Node packages: proxy `@srbhptl39/mcp-superassistant-proxy`, `@wonderwhy-er/desktop-commander`, `@modelcontextprotocol/server-filesystem`. `puppeteer` is pinned via `overrides`, and its Chrome download is skipped (only used by the optional `write_pdf` tool). |
 | MCP SuperAssistant proxy | PC | Runs the MCP server(s) over stdio and exposes them as one **Streamable HTTP** endpoint on `127.0.0.1` at a random path, plus `/healthz`. Tool names get a server prefix: `desktop-commander.start_process`, `filesystem.read_text_file`. |
 | cloudflared quick tunnel | PC | Outbound-only connection to Cloudflare; gives a random `https://<words>.trycloudflare.com` hostname. No account, no open ports. |
+| cloudflared own tunnel (optional) | PC / NAS | With `TUNNEL_TOKEN` (compose env, `.bat`, or `-TunnelToken`) the launcher runs `cloudflared tunnel --no-autoupdate run` instead, the token passed **only** in cloudflared's environment (removed from the launcher's env first, so the proxy and the AI's tools never see it; never on a command line or in a log). It reads the remote-managed ingress from cloudflared's log (`Updated to new configuration config="…"`), picks the public hostname whose service is `http://localhost\|127.0.0.1:<port>` (or `TUNNEL_HOSTNAME`), and fails with a Cloudflare how-to if there is none or it points elsewhere. The port is not bumped when busy. Start/Stop bring the tunnel on/offline; the `/mcp-<secret>` path is new on every Start. See [custom-domain.md](custom-domain.md). |
 | `agent/mcpa.py` | AI sandbox | Single-file CLI for the agent. Keeps the session in `/tmp/mcpa`, hides the URL, adds safety guard, chunked/verified file transfer and long-process handling. |
 
 ## Secret URL
@@ -39,6 +40,6 @@ Each start generates 24 random bytes → `/mcp-<48 hex>` as the proxy's HTTP pat
 
 ## Limits
 
-* Cloudflare quick tunnels: no uptime guarantee, ~100 s per request, occasional HTTP 429 when creating many tunnels.
+* Cloudflare quick tunnels (not own tunnels): no uptime guarantee, ~100 s per request, occasional HTTP 429 when creating many tunnels.
 * Transfers ≤ 50 MB per call (≈ 1–2 MB/s).
 * Desktop Commander runs commands as the user who started the bridge — no elevation.

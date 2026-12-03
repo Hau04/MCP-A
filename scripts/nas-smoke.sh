@@ -5,10 +5,16 @@
 # Uses a locally built MCP-A-NAS.tar.gz. By default no tunnel (MCPA_NO_TUNNEL=1);
 # SMOKE_TUNNEL=1 opens a REAL trycloudflare tunnel from inside the real image (catches e.g. missing
 # CA certificates). A Cloudflare rate limit (429) there is only a warning; a TLS/x509 error fails.
+# SMOKE_OWN_TUNNEL=1 sets a well-formed but FAKE TUNNEL_TOKEN: the real cloudflared must be refused by
+# Cloudflare, Start must end with a clear error, and the token must never appear in a log/argv/other env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN_AS="${1:-}"
-if [ "${SMOKE_TUNNEL:-0}" = 1 ]; then NO_TUNNEL=0; else NO_TUNNEL=1; fi
+if [ "${SMOKE_TUNNEL:-0}" = 1 ] || [ "${SMOKE_OWN_TUNNEL:-0}" = 1 ]; then NO_TUNNEL=0; else NO_TUNNEL=1; fi
+TT=""
+if [ "${SMOKE_OWN_TUNNEL:-0}" = 1 ]; then
+  TT="$(python3 -c 'import base64,json,os,uuid;print(base64.b64encode(json.dumps({"a":os.urandom(16).hex(),"t":str(uuid.uuid4()),"s":base64.b64encode(os.urandom(32)).decode()}).encode()).decode())')"
+fi
 B=http://127.0.0.1:3700
 J="$(mktemp)"
 PW=ci-password-123456
@@ -29,6 +35,7 @@ services:
       PANEL_PASSWORD: "$PW"
       RUN_AS: "$RUN_AS"
       MCPA_NO_TUNNEL: "${NO_TUNNEL}"
+      TUNNEL_TOKEN: "${TT}"
 YML
 docker compose -p mcpa-ci -f nas/docker-compose.yml -f /tmp/mcpa-ci-override.yml up -d
 trap 'docker compose -p mcpa-ci -f nas/docker-compose.yml -f /tmp/mcpa-ci-override.yml down -t 5 >/dev/null 2>&1 || true' EXIT
@@ -41,6 +48,33 @@ curl -fs $B/healthz >/dev/null || fail "panel did not come up"
 [ "$(curl -s -b "$J" -o /dev/null -w '%{http_code}' -X POST $B/api/start)" = 403 ] || fail "start without X-MCPA header accepted"
 
 curl -fs -b "$J" -H 'X-MCPA: 1' -d '{"autoStopMinutes":30}' $B/api/start >/dev/null || fail "start request"
+if [ -n "$TT" ]; then
+  T16="${TT:0:16}"; seen=0
+  for _ in $(seq 1 100); do
+    S="$(curl -s -b "$J" $B/api/status)"
+    st="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["status"])' "$S")"
+    # while cloudflared runs: only cloudflared itself may hold the token
+    for p in $(pgrep -f 'cloudflared|superassistant-proxy|desktop-commander|panel.js' || true); do
+      if sudo cat "/proc/$p/environ" 2>/dev/null | tr '\0' '\n' | grep -q "^TUNNEL_TOKEN=$T16"; then
+        sudo grep -q cloudflared "/proc/$p/comm" || fail "token visible in the env of $(sudo cat "/proc/$p/comm")"
+        seen=1
+      fi
+      if sudo cat "/proc/$p/cmdline" 2>/dev/null | tr '\0' ' ' | grep -q "$T16"; then fail "token on a command line"; fi
+    done
+    [ "$st" = error ] || [ "$st" = running ] && break
+    sleep 3
+  done
+  [ "$st" = error ] || fail "a fake TUNNEL_TOKEN should end in an error, got: $st"
+  E="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["error"])' "$S")"
+  echo "panel error (expected): $E"
+  grep -q 'Cloudflare refused TUNNEL_TOKEN' <<<"$E" || fail "unexpected error: $E"
+  [ "$seen" = 1 ] || echo "::warning::cloudflared exited before its env could be checked"
+  if sudo grep -rqF "$T16" /opt/mcp-a/logs; then fail "token written to a log"; fi
+  if docker logs mcp-a 2>&1 | grep -qF "$T16"; then fail "token in the container log"; fi
+  if pgrep -fa 'cloudflared tunnel|superassistant-proxy/dist|desktop-commander/dist'; then fail "processes left after the error"; fi
+  echo "NAS own-tunnel smoke test OK"
+  exit 0
+fi
 S=""
 for _ in $(seq 1 100); do
   S="$(curl -s -b "$J" $B/api/status)"
