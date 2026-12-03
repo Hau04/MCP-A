@@ -28,7 +28,7 @@ AI chat sandbox ──HTTPS──▶ Cloudflare tunnel ──▶ bridge on your 
 - **Windows 10/11** (with *winget*, built in on current Windows), or **Linux** on x86-64 / ARM64 (Debian, Ubuntu, Feiniu OS / fnOS, …).
 - An internet connection. **No account, no port forwarding, no admin rights** needed.
 - The launcher installs what is missing on first start, in your user folder only:
-  Node.js (≥ 22.12), `cloudflared` and three MCP packages (pinned versions).
+  Node.js (≥ 22.12), `cloudflared` and the MCP packages (pinned versions).
 
 ## Windows
 
@@ -55,12 +55,14 @@ The launchers are in the `windows` folder.
 4. Paste it into the Arena chat. Keep the window open while the AI works.
 5. Press **Q** (or close the window) to cut access.
 
+**Chrome control (Windows):** both modes also let the AI use **your own Chrome** (your tabs and logins, in a normal window) when a task needs a browser. The AI **asks you in the chat first** (once each time you start the bridge) and can't use Chrome until you say yes. One-time setup: open `chrome://inspect/#remote-debugging` in Chrome, turn it on, and click **Allow** when Chrome asks. Once allowed, the AI can see every site you are logged in to — start with `-NoChrome` if you never want that.
+
 If Windows SmartScreen warns about the `.bat`, choose *More info → Run anyway* (it only starts `Start-MCP.ps1` next to it — read it if you like). To avoid the warning for a downloaded zip: right-click it → *Properties* → tick *Unblock* before extracting.
 
 Advanced (PowerShell):
 ```powershell
 powershell -ExecutionPolicy Bypass -File windows\Start-MCP.ps1 -Mode Files -Folders "C:\Users\me\Documents","D:\Projects"
-#   -Port 3006   -Update (reinstall packages)   -Yes (skip questions)
+#   -Port 3006   -Update (reinstall packages)   -Yes (skip questions)   -NoChrome (no Chrome control)
 ```
 Everything (packages, logs, settings) is kept **in the same folder as the `.bat` files**: `runtime\`, `logs\` and `mcp-config.json`. To use another folder, open the `.bat` file in Notepad and set `set "DATA_DIR=D:\MCP-A-data"`, or pass `-DataDir`. To remove everything, delete the folder.
 
@@ -118,6 +120,7 @@ The AI installs its small client, connects, tells you which computer it reached 
 |---|---|---|
 | Read / write files | anywhere your user can | only inside the folders you chose |
 | Run commands / install software | ✅ (PowerShell / bash) | ❌ |
+| Use your Chrome (Windows) | ✅ | ✅ (but no `file://` pages) |
 | Uses | [Desktop Commander](https://github.com/wonderwhy-er/DesktopCommanderMCP) | [MCP filesystem server](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem) |
 | Good for | coding, setting things up, fixing problems | “organise / edit these documents” |
 
@@ -126,7 +129,7 @@ The AI installs its small client, connects, tells you which computer it reached 
 The rules are in [`AGENTS.md`](AGENTS.md) and enforced by a check built into the AI's client:
 
 - ✅ **Just does it:** reading, searching, normal commands (build, test, git commit, installing what the task needs), creating and editing your normal files.
-- ✋ **Asks you first:** deleting anything, uninstalling, registry or system settings, touching system files (`C:\Windows`, `Program Files`, `/etc` …), `git push` / force-push / publishing, sending data off your computer, closing programs it didn't start.
+- ✋ **Asks you first:** using your Chrome (once per session), deleting anything, uninstalling, registry or system settings, touching system files (`C:\Windows`, `Program Files`, `/etc` …), `git push` / force-push / publishing, sending data off your computer, closing programs it didn't start.
 
 If you ask for something risky directly (“uninstall X”), that counts as your OK for that one thing.
 

@@ -228,6 +228,26 @@ def guard(reasons: list[str], approved: bool, what: str):
     sys.exit(3)
 
 
+BROWSER_PREFIX = "chrome-devtools."
+
+
+def is_browser_tool(name: str, tools: list[str]) -> bool:
+    """True for the Chrome control tools (prefixed, or a bare name that only Chrome has)."""
+    if name.startswith(BROWSER_PREFIX):
+        return True
+    if name in tools:
+        return False
+    return (BROWSER_PREFIX + name) in tools
+
+
+def browser_reasons(name: str, state: dict) -> list[str]:
+    """Chrome = the user's own logged-in browser: ask once per bridge session before the first use."""
+    if is_browser_tool(name, state.get("tools", [])) and not state.get("browser_ok"):
+        return ["use the user's own Chrome (all their logged-in sites). Ask ONCE per session before "
+                "the first browser use: say what you will do in Chrome and why"]
+    return []
+
+
 def path_reasons(path: str) -> list[str]:
     return [f"system path: '{path}'"] if SYSTEM_PATH_RE.match(path.strip().strip('"\'')) else []
 
@@ -329,6 +349,8 @@ class Remote:
         parts = []
         for c in res.content:
             t = getattr(c, "text", None)
+            if t is None and getattr(c, "type", "") == "image" and getattr(c, "data", None):
+                t = save_image(c.data, getattr(c, "mimeType", "") or "image/png")
             parts.append(t if t is not None else str(c))
         is_err = bool(getattr(res, "isError", False) or getattr(res, "is_error", False))
         return "\n".join(parts), is_err
@@ -630,6 +652,17 @@ async def read_text_raw(rem: Remote, path: str) -> str:
     return "\n".join(parts)
 
 
+def save_image(b64: str, mime: str) -> str:
+    """Images from tools (e.g. a browser screenshot) go to a file in the sandbox, not the terminal."""
+    ext = {"image/jpeg": ".jpg", "image/webp": ".webp"}.get(mime, ".png")
+    folder = os.path.join(STATE_DIR, "images")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    path = os.path.join(folder, time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6] + ext)
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(b64))
+    return f"[image saved in your sandbox: {path}]"
+
+
 # --------------------------------------------------------------------------- commands
 async def _connect(url: str):
     rem = Remote(url)
@@ -691,6 +724,9 @@ async def _connect(url: str):
     if state.get("allowed_dirs"):
         print("  allowed  : " + "; ".join(state["allowed_dirs"]))
     print(f"  tools    : {len(state['tools'])}")
+    if any(t.startswith("chrome-devtools.") for t in state["tools"]):
+        print("  browser  : Chrome control available (the user's own Chrome) - ask the user before "
+              "the first use, see AGENTS.md 'Chrome'")
     for n in notes:
         print(f"  note     : {n}")
     if state.get("info", {}).get("ADMIN") == "True":
@@ -780,7 +816,12 @@ def cmd_call(a):
             reasons.append("kill processes")
         if base == "set_config_value":
             reasons.append("change Desktop Commander config")
+    browser = browser_reasons(a.tool, state)
+    reasons += browser
     guard(reasons, a.approved, f"call {a.tool}")
+    if browser:  # the user said yes: Chrome is allowed until the next connect
+        state["browser_ok"] = True
+        save_state(state)
 
     async def go():
         async with remote_from_state(state) as rem:

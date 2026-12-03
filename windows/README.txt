@@ -7,6 +7,7 @@ WHAT'S IN THIS FOLDER
   START-MCP-FILES.bat   Safer: read/write files only in folders you choose, no commands
   Start-MCP.ps1         The script both .bat files run (keep everything together)
   runtime\              Pinned versions of the packages it installs (do not delete)
+  runtime-chrome\       Pinned version of the Chrome control package (do not delete)
 
 HOW IT WORKS
   AI chat --HTTPS--> Cloudflare tunnel --> bridge on your PC (127.0.0.1 only) --> files / terminal
@@ -54,6 +55,21 @@ SAFETY
 - The AI asks you before deleting, uninstalling, changing system settings or
   system files, pushing code, or sending data off your PC.
 - Use START-MCP-FILES.bat when the AI only needs some folders.
+
+
+CHROME CONTROL
+--------------
+Both .bat files also let the AI use YOUR OWN Chrome (your tabs and logins, in a
+normal window) when a task needs a browser. The AI asks you in the chat first
+(once each time you start the bridge) and cannot use Chrome until you say yes.
+One-time setup:
+  1. In Chrome, open  chrome://inspect/#remote-debugging  and turn it ON.
+  2. The first time the AI uses Chrome, Chrome asks to allow it - click Allow.
+The AI can then see every site you are logged in to (mail, bank, shops...).
+It asks you before it sends, buys, posts or changes account settings.
+FILES mode blocks file:// pages, so Chrome cannot open files outside your folders.
+Don't want it? Turn remote debugging off again in chrome://inspect, or add
+-NoChrome at the end of the powershell line in the .bat file.
 
 
 UPDATING / REMOVING
