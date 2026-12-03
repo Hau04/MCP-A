@@ -55,7 +55,7 @@ The launchers are in the `windows` folder.
 4. Paste it into the Arena chat. Keep the window open while the AI works.
 5. Press **Q** (or close the window) to cut access.
 
-**Chrome control (Windows):** both modes also let the AI use **your own Chrome** (your tabs and logins, in a normal window) when a task needs a browser. One-time setup: open `chrome://inspect/#remote-debugging` in Chrome, turn it on, and click **Allow** when Chrome asks. The AI can then see every site you are logged in to — start with `-NoChrome` if you don't want that.
+**Chrome control (Windows):** both modes also let the AI use **your own Chrome** (your tabs and logins, in a normal window) when a task needs a browser. The AI **asks you in the chat first** (once each time you start the bridge) and can't use Chrome until you say yes. One-time setup: open `chrome://inspect/#remote-debugging` in Chrome, turn it on, and click **Allow** when Chrome asks. Once allowed, the AI can see every site you are logged in to — start with `-NoChrome` if you never want that.
 
 If Windows SmartScreen warns about the `.bat`, choose *More info → Run anyway* (it only starts `Start-MCP.ps1` next to it — read it if you like). To avoid the warning for a downloaded zip: right-click it → *Properties* → tick *Unblock* before extracting.
 
@@ -129,7 +129,7 @@ The AI installs its small client, connects, tells you which computer it reached 
 The rules are in [`AGENTS.md`](AGENTS.md) and enforced by a check built into the AI's client:
 
 - ✅ **Just does it:** reading, searching, normal commands (build, test, git commit, installing what the task needs), creating and editing your normal files.
-- ✋ **Asks you first:** deleting anything, uninstalling, registry or system settings, touching system files (`C:\Windows`, `Program Files`, `/etc` …), `git push` / force-push / publishing, sending data off your computer, closing programs it didn't start.
+- ✋ **Asks you first:** using your Chrome (once per session), deleting anything, uninstalling, registry or system settings, touching system files (`C:\Windows`, `Program Files`, `/etc` …), `git push` / force-push / publishing, sending data off your computer, closing programs it didn't start.
 
 If you ask for something risky directly (“uninstall X”), that counts as your OK for that one thing.
 

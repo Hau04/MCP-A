@@ -52,6 +52,7 @@ All commands below are run from `~/MCP-A`. `mcpa` means `python3 agent/mcpa.py`.
 | Starting programs the task needs; stopping processes *you* started | Touching **system files** (`C:\Windows`, `C:\Program Files`, `ProgramData`, `/etc`, `/usr`, `/boot`, …) |
 | | **Pushing** to a remote (`git push`, force-push, publishing packages, releases) |
 | | **Sending data out** of the machine (uploads, POSTs, e-mail, copying files to other hosts) |
+| | **Using the user's Chrome** — once per bridge session, before the first browser tool (see *Chrome* below) |
 | | Stopping programs you did not start (unsaved work could be lost) |
 
 When you ask: say **exactly** what will happen and why (“Delete `D:\old-build` (1.2 GB) to free space?”). One question can cover a clearly described batch. Approval is for that action only — not a blanket permission.
@@ -112,6 +113,8 @@ Only `read`, `write`, `upload`/`download` (text files only) and `tools`/`call` w
 
 ### Chrome (Windows bridges)
 If `connect` shows `browser : Chrome control available`, the `chrome-devtools.*` tools drive **the user's own everyday Chrome**: their real tabs, logged in to everything (mail, bank, shops). Chrome is visible on their screen.
+
+**Ask first, once per session.** Before your first browser tool, ask in one line what you will do in Chrome and why (“May I use your Chrome to open the Shopee order page and read the tracking number?”). `mcpa` blocks every browser tool (exit 3) until then. After a clear yes, re-run that call with `--approved`; Chrome is then allowed until the next `connect`. A new bridge link means asking again. If the user says no, do the task without the browser or stop.
 ```bash
 $M call list_pages '{}'                                   # page ids; every page tool needs "pageId"
 $M call new_page '{"url":"https://example.com"}'          # open a NEW tab (don't take over the user's tabs)

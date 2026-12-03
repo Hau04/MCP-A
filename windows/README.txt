@@ -60,7 +60,8 @@ SAFETY
 CHROME CONTROL
 --------------
 Both .bat files also let the AI use YOUR OWN Chrome (your tabs and logins, in a
-normal window) when a task needs a browser. It only attaches when it is used.
+normal window) when a task needs a browser. The AI asks you in the chat first
+(once each time you start the bridge) and cannot use Chrome until you say yes.
 One-time setup:
   1. In Chrome, open  chrome://inspect/#remote-debugging  and turn it ON.
   2. The first time the AI uses Chrome, Chrome asks to allow it - click Allow.

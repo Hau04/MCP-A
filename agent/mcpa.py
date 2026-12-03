@@ -228,6 +228,26 @@ def guard(reasons: list[str], approved: bool, what: str):
     sys.exit(3)
 
 
+BROWSER_PREFIX = "chrome-devtools."
+
+
+def is_browser_tool(name: str, tools: list[str]) -> bool:
+    """True for the Chrome control tools (prefixed, or a bare name that only Chrome has)."""
+    if name.startswith(BROWSER_PREFIX):
+        return True
+    if name in tools:
+        return False
+    return (BROWSER_PREFIX + name) in tools
+
+
+def browser_reasons(name: str, state: dict) -> list[str]:
+    """Chrome = the user's own logged-in browser: ask once per bridge session before the first use."""
+    if is_browser_tool(name, state.get("tools", [])) and not state.get("browser_ok"):
+        return ["use the user's own Chrome (all their logged-in sites). Ask ONCE per session before "
+                "the first browser use: say what you will do in Chrome and why"]
+    return []
+
+
 def path_reasons(path: str) -> list[str]:
     return [f"system path: '{path}'"] if SYSTEM_PATH_RE.match(path.strip().strip('"\'')) else []
 
@@ -705,7 +725,8 @@ async def _connect(url: str):
         print("  allowed  : " + "; ".join(state["allowed_dirs"]))
     print(f"  tools    : {len(state['tools'])}")
     if any(t.startswith("chrome-devtools.") for t in state["tools"]):
-        print("  browser  : Chrome control available (the user's own Chrome) - see AGENTS.md 'Chrome'")
+        print("  browser  : Chrome control available (the user's own Chrome) - ask the user before "
+              "the first use, see AGENTS.md 'Chrome'")
     for n in notes:
         print(f"  note     : {n}")
     if state.get("info", {}).get("ADMIN") == "True":
@@ -795,7 +816,12 @@ def cmd_call(a):
             reasons.append("kill processes")
         if base == "set_config_value":
             reasons.append("change Desktop Commander config")
+    browser = browser_reasons(a.tool, state)
+    reasons += browser
     guard(reasons, a.approved, f"call {a.tool}")
+    if browser:  # the user said yes: Chrome is allowed until the next connect
+        state["browser_ok"] = True
+        save_state(state)
 
     async def go():
         async with remote_from_state(state) as rem:

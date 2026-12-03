@@ -113,5 +113,24 @@ class GuardTest(unittest.TestCase):
         self.assertNotIn("Write-Output", cmd)
 
 
+class BrowserGate(unittest.TestCase):
+    TOOLS = ["desktop-commander.read_file", "desktop-commander.start_process",
+             "chrome-devtools.new_page", "chrome-devtools.click", "chrome-devtools.take_snapshot"]
+
+    def test_detects_browser_tools(self):
+        self.assertTrue(mcpa.is_browser_tool("chrome-devtools.click", self.TOOLS))
+        self.assertTrue(mcpa.is_browser_tool("new_page", self.TOOLS))
+        self.assertFalse(mcpa.is_browser_tool("read_file", self.TOOLS))
+        self.assertFalse(mcpa.is_browser_tool("desktop-commander.start_process", self.TOOLS))
+
+    def test_first_use_needs_permission_then_allowed(self):
+        state = {"tools": self.TOOLS}
+        self.assertTrue(mcpa.browser_reasons("new_page", state))
+        self.assertFalse(mcpa.browser_reasons("read_file", state))
+        state["browser_ok"] = True
+        self.assertFalse(mcpa.browser_reasons("new_page", state))
+        self.assertFalse(mcpa.browser_reasons("chrome-devtools.click", state))
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main(verbosity=1))

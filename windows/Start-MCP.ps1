@@ -174,7 +174,7 @@ if ($Mode -eq 'Full') {
     Say 'FULL ACCESS MODE' 'Red'
     Say ' - The agent can read, create, edit, move and delete ANY file your user account can access.' 'Red'
     Say ' - The agent can run ANY terminal command (install software, start/stop programs, etc.).' 'Red'
-    if (-not $NoChrome) { Say ' - The agent can use YOUR Chrome: every site you are logged in to (mail, bank, shops...).' 'Red' }
+    if (-not $NoChrome) { Say ' - After asking you in the chat, the agent can use YOUR Chrome: every site you are logged in to.' 'Red' }
     Say ' - Anyone who gets the URL printed below gets the same power. Never share it with anyone else.' 'Red'
     Say ' - Access ends the moment you press Q or close this window.' 'Red'
     if (-not $Yes) {
@@ -204,7 +204,7 @@ if ($Mode -eq 'Full') {
     Say 'The agent will be able to read/write files ONLY inside:' 'Green'
     $Folders | ForEach-Object { Say "   $_" 'Green' }
     if (-not $NoChrome) {
-        Say 'It can also use YOUR Chrome: every site you are logged in to (mail, bank, shops...).' 'Yellow'
+        Say 'After asking you in the chat, it can also use YOUR Chrome: every site you are logged in to.' 'Yellow'
         Say '(Start with -NoChrome to leave that out.)' 'DarkGray'
     }
 }
