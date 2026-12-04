@@ -72,6 +72,18 @@ Don't want it? Turn remote debugging off again in chrome://inspect, or add
 -NoChrome at the end of the powershell line in the .bat file.
 
 
+
+EDGE CONTROL
+-------------
+Both .bat files can also let the AI drive YOUR installed Microsoft Edge, using Microsoft's
+Playwright MCP (no extra browser download - it uses the Edge you already have). The AI asks you
+in the chat first (once each time you start the bridge) and cannot use Edge until you say yes.
+One-time setup to control your real, logged-in Edge:
+  1. Close Edge, then start it with remote debugging enabled, e.g. in PowerShell:
+       & "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --remote-debugging-port=9222
+  2. Run the .bat with  -EdgeCdp http://localhost:9222  added to the powershell line
+     (or just double-click and let it open a fresh Edge for the AI).
+Don't want it? Add  -NoEdge  at the end of the powershell line in the .bat file.
 UPDATING / REMOVING
 -------------------
 - Update: download the newest MCP-A-Windows.zip from

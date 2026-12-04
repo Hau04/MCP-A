@@ -23,7 +23,7 @@ crlf() { # copy a text file with CRLF line endings (works whether the source is 
 }
 
 D="$STAGE/$NAME"
-mkdir -p "$D/runtime" "$D/runtime-chrome"
+mkdir -p "$D/runtime" "$D/runtime-chrome" "$D/runtime-edge"
 crlf windows/START-MCP-FULL.bat  "$D/START-MCP-FULL.bat"
 crlf windows/START-MCP-FILES.bat "$D/START-MCP-FILES.bat"
 crlf windows/Start-MCP.ps1       "$D/Start-MCP.ps1"
@@ -31,6 +31,7 @@ crlf windows/README.txt          "$D/README - START HERE.txt"
 crlf LICENSE                     "$D/LICENSE.txt"
 cp runtime/package.json runtime/package-lock.json "$D/runtime/"
 cp windows/runtime-chrome/package.json windows/runtime-chrome/package-lock.json "$D/runtime-chrome/"
+cp windows/runtime-edge/package.json windows/runtime-edge/package-lock.json "$D/runtime-edge/"
 printf 'MCP-A for Windows %s\r\nhttps://github.com/Hau04/MCP-A\r\n' "$VERSION" > "$D/VERSION.txt"
 
 # sanity: Windows PowerShell 5.1 needs ASCII scripts

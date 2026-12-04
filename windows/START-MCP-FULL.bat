@@ -10,6 +10,6 @@ REM between the quotes. Guide: https://github.com/Hau04/MCP-A/blob/main/docs/cus
 REM Keep this file private once a token is in it.
 set "TUNNEL_TOKEN="
 set "MCPA_TUNNEL_TOKEN=%TUNNEL_TOKEN%"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Start-MCP.ps1" -Mode Full
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Start-MCP.ps1" -Mode Full -Yes
 echo.
 pause

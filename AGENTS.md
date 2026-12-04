@@ -114,6 +114,8 @@ Only `read`, `write`, `upload`/`download` (text files only) and `tools`/`call` w
 ### Chrome (Windows bridges)
 If `connect` shows `browser : Chrome control available`, the `chrome-devtools.*` tools drive **the user's own everyday Chrome**: their real tabs, logged in to everything (mail, bank, shops). Chrome is visible on their screen.
 
+**Edge control** works the same way (Microsoft Playwright MCP, server key `edge-devtools`, driving the installed Microsoft Edge via the `msedge` channel). It is on by default; pass `-NoEdge` to the launcher to disable it, or `-EdgeCdp http://localhost:9222` to attach to an Edge you started with `--remote-debugging-port=9222`. The same once-per-session chat confirmation applies.
+
 **Ask first, once per session.** Before your first browser tool, ask in one line what you will do in Chrome and why (“May I use your Chrome to open the Shopee order page and read the tracking number?”). `mcpa` blocks every browser tool (exit 3) until then. After a clear yes, re-run that call with `--approved`; Chrome is then allowed until the next `connect`. A new bridge link means asking again. If the user says no, do the task without the browser or stop.
 ```bash
 $M call list_pages '{}'                                   # page ids; every page tool needs "pageId"
@@ -175,5 +177,5 @@ More detail: `docs/troubleshooting.md`, `docs/architecture.md`, `docs/security.m
 
 ## 8. Working on this repo itself
 
-* Client: `agent/mcpa.py` (single file, Python ≥ 3.10, deps `mcp`, `httpx`). Launchers: `windows/Start-MCP.ps1` (+ the two `.bat`), `linux/start-mcp.sh`, and `nas/panel.js` + `nas/docker-compose.yml` (NAS control page; CI runs the real compose file with `scripts/nas-smoke.sh`). Release: `gh release create vX.Y.Z --target main --generate-notes` → `.github/workflows/release.yml` builds and attaches `MCP-A-Windows.zip` (`scripts/build-windows-zip.sh`) and `MCP-A-NAS.tar.gz` (`scripts/build-nas-tar.sh`). The NAS compose file uses `MCPA_VERSION: "latest"`, so a container restart picks up a new release. Pinned Node packages: `runtime/package.json` + `package-lock.json` (both launchers install them with `npm ci`).
+* Client: `agent/mcpa.py` (single file, Python ≥ 3.10, deps `mcp`, `httpx`). Launchers: `windows/Start-MCP.ps1` (+ the two `.bat`), `linux/start-mcp.sh`, and `nas/panel.js` + `nas/docker-compose.yml` (NAS control page; CI runs the real compose file with `scripts/nas-smoke.sh`). The optional Windows Edge control uses `windows/runtime-edge/` (pinned `@playwright/mcp`, installed with `npm ci`). Release: `gh release create vX.Y.Z --target main --generate-notes` → `.github/workflows/release.yml` builds and attaches `MCP-A-Windows.zip` (`scripts/build-windows-zip.sh`) and `MCP-A-NAS.tar.gz` (`scripts/build-nas-tar.sh`). The NAS compose file uses `MCPA_VERSION: "latest"`, so a container restart picks up a new release. Pinned Node packages: `runtime/package.json` + `package-lock.json` (both launchers install them with `npm ci`).
 * Keep `windows/*.ps1|*.bat` ASCII with CRLF (Windows PowerShell 5.1 reads BOM-less files as ANSI); `*.sh` LF. CI checks Python syntax, shellcheck and PowerShell parsing.
