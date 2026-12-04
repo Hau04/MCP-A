@@ -113,3 +113,10 @@ Step-by-step: https://github.com/Hau04/MCP-A/blob/main/docs/custom-domain.md
 
 Logs (for troubleshooting): the logs folder here (or in your DATA_DIR)
 License: MIT (see LICENSE.txt)
+
+LOWER RAM: Chrome/Edge MCP servers stop after 120 seconds idle.
+The first discovery warms a metadata cache; later tool calls wake them.
+This restarts servers, not true hibernation: MCP-owned Edge tabs may be lost.
+Your existing Chrome / externally attached Edge is not closed.
+Use -IdleSeconds 0 to disable, or -ExtraServers for opt-in restart-safe tools.
+Core bridge tools remain resident. See docs/idle-servers.md in the repository.

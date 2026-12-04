@@ -148,3 +148,9 @@ Every start makes a **new random link** (with [your own domain](docs/custom-doma
 ## License
 
 [MIT](LICENSE) © 2026 Hau04. Uses [MCP SuperAssistant proxy](https://github.com/srbhptl39/MCP-SuperAssistant), [Desktop Commander](https://github.com/wonderwhy-er/DesktopCommanderMCP), the [MCP filesystem server](https://github.com/modelcontextprotocol/servers) and [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) (each under its own license).
+
+### Lower-RAM Windows servers
+
+Chrome and Edge MCPs use on-demand adapters with a 120-second idle shutdown.
+Other restart-safe stdio servers can opt in. Existing user browsers and the core
+connection are not stopped. See [idle-server behavior and configuration](docs/idle-servers.md).

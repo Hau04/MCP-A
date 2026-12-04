@@ -179,3 +179,13 @@ More detail: `docs/troubleshooting.md`, `docs/architecture.md`, `docs/security.m
 
 * Client: `agent/mcpa.py` (single file, Python ≥ 3.10, deps `mcp`, `httpx`). Launchers: `windows/Start-MCP.ps1` (+ the two `.bat`), `linux/start-mcp.sh`, and `nas/panel.js` + `nas/docker-compose.yml` (NAS control page; CI runs the real compose file with `scripts/nas-smoke.sh`). The optional Windows Edge control uses `windows/runtime-edge/` (pinned `@playwright/mcp`, installed with `npm ci`). Release: `gh release create vX.Y.Z --target main --generate-notes` → `.github/workflows/release.yml` builds and attaches `MCP-A-Windows.zip` (`scripts/build-windows-zip.sh`) and `MCP-A-NAS.tar.gz` (`scripts/build-nas-tar.sh`). The NAS compose file uses `MCPA_VERSION: "latest"`, so a container restart picks up a new release. Pinned Node packages: `runtime/package.json` + `package-lock.json` (both launchers install them with `npm ci`).
 * Keep `windows/*.ps1|*.bat` ASCII with CRLF (Windows PowerShell 5.1 reads BOM-less files as ANSI); `*.sh` LF. CI checks Python syntax, shellcheck and PowerShell parsing.
+
+### Windows on-demand server lifecycle
+
+Chrome and Edge MCPs use `windows/mcp-idle-bridge.js` (120-second idle shutdown).
+Cold metadata discovery starts each once; cached discovery does not. Tool calls
+wake a fresh server, not a preserved session. Do not promise state preservation
+or that the user's attached browsers will close. Desktop Commander, Filesystem,
+the proxy and tunnel remain resident. Other FULL-mode stdio servers can opt in
+with `mcpaIdleSafe: true` in `-ExtraServers`; never opt in stateful servers with
+jobs, subscriptions or asynchronous tasks. See `docs/idle-servers.md`.

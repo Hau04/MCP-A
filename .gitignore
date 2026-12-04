@@ -11,6 +11,7 @@ venv/
 session.json
 dns-cache.json
 mcp-config.json
+idle-cache/
 /runtime-chrome/
 logs/
 .mcpa-installed

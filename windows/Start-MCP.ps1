@@ -20,6 +20,8 @@
     add -DataDir "D:\MCP-A-data" to keep packages, logs and settings somewhere else
       (default: this folder - the one with the .bat files; or set DATA_DIR in the .bat files)
     add -NoChrome to leave out Chrome control
+    add -IdleSeconds 120 to set the idle shutdown delay (0 = always resident)
+    add -ExtraServers "C:\path\servers.json" for additional FULL-mode servers
     add -NoEdge to leave out Edge control
     add -EdgeCdp http://localhost:9222 to drive an Edge you started with --remote-debugging-port=9222
     add -TunnelToken <token> (or TUNNEL_TOKEN in the .bat files) to use YOUR Cloudflare domain instead
@@ -41,7 +43,10 @@ param(
     [switch]$Yes,
     [switch]$NoChrome,
     [switch]$NoEdge,
-    [string]$EdgeCdp
+    [string]$EdgeCdp,
+    [ValidateRange(0, 86400)]
+    [int]$IdleSeconds = 120,
+    [string]$ExtraServers
 )
 
 $ErrorActionPreference = 'Stop'
@@ -491,8 +496,48 @@ if ($EdgeJs) {
         args    = $edgeArgs
     }
 }
+# Extra server definitions are read separately: the generated config is overwritten each run.
+# FULL only: arbitrary tools in FILES mode could bypass its folder restrictions.
+$idleNames = @('chrome-devtools', 'edge-devtools')
+if ($ExtraServers) {
+    if ($Mode -ne 'Full') { Fail '-ExtraServers is supported only in FULL mode.' }
+    $extra = Get-Content -LiteralPath $ExtraServers -Raw | ConvertFrom-Json
+    foreach ($entry in $extra.mcpServers.PSObject.Properties) {
+        $name = $entry.Name
+        if ($name -notmatch '^[a-zA-Z0-9_-]+$' -or $servers.Contains($name)) {
+            Fail "Invalid or duplicate extra server name: $name"
+        }
+        $definition = [ordered]@{}
+        foreach ($property in $entry.Value.PSObject.Properties) {
+            if ($property.Name -ne 'mcpaIdleSafe') { $definition[$property.Name] = $property.Value }
+        }
+        $servers[$name] = $definition
+        if ($entry.Value.mcpaIdleSafe -eq $true) {
+            if (-not $definition['command'] -or $definition['url']) {
+                Fail "Idle mode requires a local stdio command: $name"
+            }
+            $idleNames += $name
+        }
+    }
+}
+if ($IdleSeconds -gt 0) {
+    $IdleBridge = Join-Path $PSScriptRoot 'mcp-idle-bridge.js'
+    if (-not (Test-Path -LiteralPath $IdleBridge)) { Fail "Missing idle adapter: $IdleBridge" }
+    $CacheDir = Join-Path $Home2 'idle-cache'
+    New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
+    foreach ($name in $idleNames) {
+        if (-not $servers.Contains($name)) { continue }
+        $server = $servers[$name]
+        $target = $server['command']
+        $targetArgs = @($server['args'])
+        $server['command'] = $NodeExe
+        $server['args'] = @($IdleBridge, '--idle', "$IdleSeconds", '--cache',
+            (Join-Path $CacheDir "$name.json"), '--', $target) + $targetArgs
+        Say "On-demand server: $name (stops after ${IdleSeconds}s idle)" 'DarkGray'
+    }
+}
 $config = [ordered]@{ mcpServers = $servers }
-$json = $config | ConvertTo-Json -Depth 6
+$json = $config | ConvertTo-Json -Depth 20
 [IO.File]::WriteAllText($ConfigPath, $json, (New-Object Text.UTF8Encoding($false)))
 Say "Config written to $ConfigPath"
 

@@ -23,6 +23,22 @@ jobs:
       - name: Guard tests
         run: python tests/test_guard.py
 
+  idle-bridge:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/test_idle_bridge.js
+      - name: Launcher configuration tests (PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/test_idle_config.ps1
+
   shell:
     runs-on: ubuntu-latest
     steps:
@@ -53,7 +69,7 @@ jobs:
         run: |
           Expand-Archive MCP-A-Windows.zip -DestinationPath out
           $d = 'out\MCP-A-Windows'
-          foreach ($f in 'START-MCP-FULL.bat','START-MCP-FILES.bat','Start-MCP.ps1','README - START HERE.txt','LICENSE.txt','runtime\package.json','runtime\package-lock.json','runtime-chrome\package.json','runtime-chrome\package-lock.json') {
+          foreach ($f in 'START-MCP-FULL.bat','START-MCP-FILES.bat','Start-MCP.ps1','mcp-idle-bridge.js','README - START HERE.txt','LICENSE.txt','runtime\package.json','runtime\package-lock.json','runtime-chrome\package.json','runtime-chrome\package-lock.json') {
             if (-not (Test-Path (Join-Path $d $f))) { Write-Error "missing $f"; exit 1 }
           }
           $errors = $null
