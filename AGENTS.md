@@ -183,7 +183,7 @@ More detail: `docs/troubleshooting.md`, `docs/architecture.md`, `docs/security.m
 ### Windows on-demand server lifecycle
 
 Chrome and Edge MCPs use `windows/mcp-idle-bridge.js` (120-second idle shutdown).
-Cold metadata discovery starts each once; cached discovery does not. Tool calls
+Bridge startup does not start them (only a never-discovered server starts once); outdated metadata is re-checked on the next real call. Tool calls
 wake a fresh server, not a preserved session. Do not promise state preservation
 or that the user's attached browsers will close. Desktop Commander, Filesystem,
 the proxy and tunnel remain resident. Other FULL-mode stdio servers can opt in

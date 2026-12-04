@@ -12,9 +12,11 @@ is claimed without measuring on the target machine.
 
 ## Discovery and browser ownership
 
-* A cold metadata cache requires one startup to discover real capabilities and
-  tools. Once cached, initialize/list/ping do not start the heavy server. Cache
-  entries include list pagination parameters and client initialization parameters.
+* Bridge startup does not start these servers. Only a server that has never
+  been discovered (no metadata cache at all) starts once to report its tools,
+  then stops after the idle time. Once cached, initialize/list/ping are answered
+  without starting it. Cache entries include list pagination parameters and
+  client initialization parameters.
 * The next real tool call starts a fresh server. Requests in progress, including
   long-running calls and server-to-client requests, prevent idle shutdown.
 * MCP-owned browser processes in the server's process tree are stopped too.
@@ -24,10 +26,13 @@ is claimed without measuring on the target machine.
   cannot safely be reclaimed by this adapter.
 * Metadata lives in `idle-cache/` under the data folder. Tool **results are never
   cached**. Treat this folder as private: tool schemas/capabilities may contain
-  server-specific information. Configuration/environment/entrypoint changes
-  invalidate the cache. List-changed notifications invalidate metadata too.
-  After changing dependencies without changing the entrypoint, use a new cache
-  folder or manually clear the old cache while the launcher is stopped.
+  server-specific information. After a configuration, environment or
+  entrypoint change (or a list-changed notification) the old metadata is marked
+  outdated: it is still answered while the server sleeps, so startup stays
+  quiet, and it is re-checked the next time a real call starts the server. If
+  the tools changed, the client receives a list-changed notification. After
+  changing dependencies without changing the entrypoint, clear the cache folder
+  while the launcher is stopped to force a re-check.
 * Process-tree cleanup is best effort. Independently detached browser processes
   are not guaranteed to be descendants. No browser is stopped by image name.
 

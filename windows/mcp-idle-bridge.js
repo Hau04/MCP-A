@@ -2,6 +2,8 @@
 /* Lazy stdio MCP lifecycle adapter. Node built-ins only; stdout is JSON-RPC.
  * Only use for restart-safe servers: process/session state is NOT hibernated.
  * First discovery warms the metadata cache; later discovery need not spawn.
+ * Outdated metadata is still served while the server sleeps (so startup never
+ * launches it) and is refreshed the next time a real call starts the server.
  */
 'use strict';
 const { spawn } = require('node:child_process');
@@ -25,10 +27,15 @@ const stamps = [command, ...args.filter(p => /\.(?:c?js|mjs)$/i.test(p))].map(p 
   try { const s = fs.statSync(p); return [p, s.size, s.mtimeMs]; } catch { return [p]; }
 });
 const fingerprint = crypto.createHash('sha256').update(JSON.stringify([command, args, stamps, process.env])).digest('hex');
-let cache = { fingerprint, entries: {} };
+// entries: verified for this fingerprint. stale: from an older fingerprint (or
+// invalidated by list_changed) - served only while no server runs, then refreshed.
+let cache = { fingerprint, entries: {}, stale: {} };
 try {
   const saved = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
-  if (saved.fingerprint === fingerprint && saved.entries) cache = saved;
+  const entries = saved.entries && typeof saved.entries === 'object' ? saved.entries : {};
+  const stale = saved.stale && typeof saved.stale === 'object' ? saved.stale : {};
+  if (saved.fingerprint === fingerprint) cache = { fingerprint, entries, stale };
+  else cache = { fingerprint, entries: {}, stale: { ...stale, ...entries } };
 } catch { /* cold start */ }
 function persist() {
   if (!cachePath) return;
@@ -101,7 +108,10 @@ function childMessage(g, line) {
     clearTimeout(timer);
     send({ ...msg, id });
   } else if (msg.method) {
-    if (msg.method.endsWith('/list_changed')) { cache.entries = {}; persist(); }
+    if (msg.method.endsWith('/list_changed')) {
+      // Keep the old lists for the next cold startup; while running, ask the server.
+      cache.stale = { ...cache.stale, ...cache.entries }; cache.entries = {}; persist();
+    }
     send(msg);
   }
 }
@@ -135,13 +145,38 @@ async function ensure() {
       clearTimeout(g.initTimer);
       write(g, { jsonrpc: '2.0', method: 'notifications/initialized' });
       g.ready = true;
-      cache.entries[keyFor({ method: 'initialize', params: initParams })] = response.result;
+      const initKey = keyFor({ method: 'initialize', params: initParams });
+      cache.entries[initKey] = response.result;
+      delete cache.stale[initKey];
       persist();
       arm();
+      refreshStale(g);
       return g;
     } catch (e) { await stop(g); throw e; }
   })();
   try { return await starting; } finally { starting = null; }
+}
+// After a real call woke the server, re-check lists that were served from stale
+// metadata and tell the client if they changed.
+function refreshStale(g) {
+  const current = JSON.stringify(initParams);
+  for (const key of Object.keys(cache.stale)) {
+    let parsed;
+    try { parsed = JSON.parse(key); } catch { delete cache.stale[key]; continue; }
+    const [params, method, listParams] = parsed;
+    if (!lists.has(method) || JSON.stringify(params) !== current) continue;
+    rpc(g, { jsonrpc: '2.0', method, params: listParams }).then(response => {
+      if (!response.result || !Object.hasOwn(cache.stale, key)) return;
+      const changed = JSON.stringify(response.result) !== JSON.stringify(cache.stale[key]);
+      cache.entries[key] = response.result;
+      delete cache.stale[key];
+      persist();
+      if (changed) {
+        const kind = method.startsWith('resources/') ? 'resources' : method.split('/')[0];
+        send({ jsonrpc: '2.0', method: 'notifications/' + kind + '/list_changed' });
+      }
+    }, () => { /* server stopped; keep stale for next time */ });
+  }
 }
 async function handle(msg) {
   if (!msg || msg.jsonrpc !== '2.0') return;
@@ -174,13 +209,19 @@ async function handle(msg) {
   if (cacheable && Object.hasOwn(cache.entries, key)) {
     send({ jsonrpc: '2.0', id: msg.id, result: cache.entries[key] }); return;
   }
+  // Outdated metadata keeps a sleeping server asleep (e.g. at bridge startup).
+  if (cacheable && Object.hasOwn(cache.stale, key) && !generation && !starting) {
+    send({ jsonrpc: '2.0', id: msg.id, result: cache.stale[key] }); return;
+  }
   upstreamRequests++;
   clearTimeout(timer);
   try {
     const g = await ensure();
     const response = msg.method === 'initialize'
       ? { jsonrpc: '2.0', result: g.initResult } : await rpc(g, msg);
-    if (cacheable && response.result) { cache.entries[key] = response.result; persist(); }
+    if (cacheable && response.result) {
+      cache.entries[key] = response.result; delete cache.stale[key]; persist();
+    }
     send({ ...response, id: msg.id });
   } catch (e) { error(msg.id, e.message); }
   finally { upstreamRequests--; arm(); }
