@@ -51,6 +51,16 @@ let initParams, closing = false, serial = 0;
 let upstreamRequests = 0;
 const lists = new Set(['tools/list', 'resources/list', 'resources/templates/list', 'prompts/list']);
 const keyFor = msg => JSON.stringify([initParams, msg.method, msg.params || {}]);
+// List methods belong to a capability. A client may ask for a list the server never
+// advertised (mcp-superassistant-proxy asks every server for resources/list at startup);
+// that answer is an error, which is never cached, so it would wake the server every time.
+const capabilityOf = { 'tools/list': 'tools', 'resources/list': 'resources',
+  'resources/templates/list': 'resources', 'prompts/list': 'prompts' };
+function knownInitResult() {
+  if (generation?.initResult) return generation.initResult;
+  const key = keyFor({ method: 'initialize', params: initParams });
+  return cache.entries[key] || cache.stale[key];
+}
 function write(g, msg) {
   if (!g.proc.stdin.destroyed) g.proc.stdin.write(JSON.stringify(msg) + '\n');
 }
@@ -204,6 +214,12 @@ async function handle(msg) {
   if (msg.method === 'ping') { send({ jsonrpc: '2.0', id: msg.id, result: {} }); return; }
   if (msg.method === 'initialize') initParams = msg.params;
   if (!initParams) { error(msg.id, 'initialize required'); return; }
+  if (lists.has(msg.method)) {
+    const caps = knownInitResult()?.capabilities;
+    if (caps && typeof caps === 'object' && !caps[capabilityOf[msg.method]]) {
+      send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } }); return;
+    }
+  }
   const cacheable = msg.method === 'initialize' || lists.has(msg.method);
   const key = keyFor(msg);
   if (cacheable && Object.hasOwn(cache.entries, key)) {
