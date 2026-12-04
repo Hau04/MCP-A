@@ -111,6 +111,23 @@ public hostname -> HTTP 127.0.0.1:3006, and put its token in the .bat files:
     set "TUNNEL_TOKEN=eyJhIjoi..."
 Step-by-step: https://github.com/Hau04/MCP-A/blob/main/docs/custom-domain.md
 
+SAME LINK EVERY START (optional)
+--------------------------------
+In the .bat files change  set "KEEP_LINK=0"  to  set "KEEP_LINK=1".
+The secret part of the link (/mcp-...) is then kept, saved encrypted for your
+Windows user in link-secret.dat. With your own domain the whole link stays the
+same; a random trycloudflare address still changes on each start.
+New link once: start with -NewLink, or delete link-secret.dat.
+Forget it: set KEEP_LINK=0 again.
+
+RESTART WITH THE SAME LINK
+--------------------------
+Restart-MCP.ps1 stops the running bridge and starts it again with the same link:
+    powershell -ExecutionPolicy Bypass -File Restart-MCP.ps1 -Check   (only shows)
+    powershell -ExecutionPolicy Bypass -File Restart-MCP.ps1
+Everything the bridge started (tools, MCP browser windows, commands) restarts.
+An AI agent may do this only after you say yes. Log: %TEMP%\mcpa-restart.log
+
 Logs (for troubleshooting): the logs folder here (or in your DATA_DIR)
 License: MIT (see LICENSE.txt)
 

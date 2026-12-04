@@ -27,7 +27,11 @@
     add -TunnelToken <token> (or TUNNEL_TOKEN in the .bat files) to use YOUR Cloudflare domain instead
       of a random trycloudflare link - guide: https://github.com/Hau04/MCP-A/blob/main/docs/custom-domain.md
 
-  Every run creates a NEW random secret (and, without a tunnel token, a NEW tunnel URL).
+    add -KeepLink (or KEEP_LINK=1 in the .bat files) to keep the SAME link every start; the link
+      is saved encrypted for this Windows user (link-secret.dat). -NewLink makes a fresh one.
+
+  Without -KeepLink every run creates a NEW random secret (and, without a tunnel token, a NEW
+  tunnel URL). Restart-MCP.ps1 restarts a running bridge and keeps its link.
   Press Q (or close the window) to cut access.
 #>
 [CmdletBinding()]
@@ -46,7 +50,9 @@ param(
     [string]$EdgeCdp,
     [ValidateRange(0, 86400)]
     [int]$IdleSeconds = 120,
-    [string]$ExtraServers
+    [string]$ExtraServers,
+    [switch]$KeepLink,
+    [switch]$NewLink
 )
 
 $ErrorActionPreference = 'Stop'
@@ -106,6 +112,11 @@ if (-not $DataDir -and $env:MCPA_DATA_DIR) { $DataDir = $env:MCPA_DATA_DIR }
 if (-not $TunnelToken -and $env:MCPA_TUNNEL_TOKEN) { $TunnelToken = $env:MCPA_TUNNEL_TOKEN }
 if (-not $TunnelHostname -and $env:MCPA_TUNNEL_HOSTNAME) { $TunnelHostname = $env:MCPA_TUNNEL_HOSTNAME }
 foreach ($v in 'MCPA_TUNNEL_TOKEN', 'TUNNEL_TOKEN') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+# Link options. MCPA_REUSE_SECRET is set only by Restart-MCP.ps1 for one restart. Both are removed
+# here so no MCP server inherits them (and the idle metadata cache sees the same environment).
+if (-not $KeepLink -and $env:MCPA_KEEP_LINK -match '^\s*(1|true|yes|on)\s*$') { $KeepLink = $true }
+$ReuseSecret = if ($env:MCPA_REUSE_SECRET) { $env:MCPA_REUSE_SECRET.Trim() } else { '' }
+foreach ($v in 'MCPA_KEEP_LINK', 'KEEP_LINK', 'MCPA_REUSE_SECRET') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
 $TunnelToken = if ($TunnelToken) { $TunnelToken.Trim().Trim('"').Trim() } else { '' }
 $TunnelHostname = if ($TunnelHostname) { ($TunnelHostname.Trim().Trim('"').Trim().ToLower() -replace '^https?://', '') -replace '/.*$', '' } else { '' }
 $OwnTunnel = [bool]$TunnelToken
@@ -455,11 +466,39 @@ if (-not $NoEdge) {
 }
 
 # ---------------- secret + config ----------------
-Step 'Creating a fresh secret and config'
-$bytes = New-Object byte[] 24
-$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$Secret = ([BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+Step 'Preparing the secret link and config'
+# The secret in the link is the key to this bridge. It is new on every start unless
+# -KeepLink keeps it (stored with Windows DPAPI: only this Windows user can read it) or
+# Restart-MCP.ps1 hands the current one over for a restart.
+$SecretFile = Join-Path $Home2 'link-secret.dat'
+$Secret = ''
+$LinkNote = 'a NEW link'
+if ($ReuseSecret -match '^[0-9a-f]{48}$') {
+    $Secret = $ReuseSecret
+    $LinkNote = 'the SAME link as before the restart'
+} elseif ($KeepLink -and -not $NewLink -and (Test-Path -LiteralPath $SecretFile)) {
+    try {
+        $secure = (Get-Content -LiteralPath $SecretFile -Raw).Trim() | ConvertTo-SecureString
+        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+        try { $saved = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+        if ($saved -match '^[0-9a-f]{48}$') { $Secret = $saved; $LinkNote = 'the SAME link as last time (KEEP_LINK)' }
+    } catch { Say 'The saved link could not be read - making a new one.' 'Yellow' }
+}
+if (-not $Secret) {
+    $bytes = New-Object byte[] 24
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($bytes)
+    $Secret = ([BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+}
+if ($KeepLink) {
+    ConvertTo-SecureString $Secret -AsPlainText -Force | ConvertFrom-SecureString |
+        Set-Content -LiteralPath $SecretFile -Encoding ASCII
+} elseif (Test-Path -LiteralPath $SecretFile) {
+    Remove-Item -LiteralPath $SecretFile -Force   # KEEP_LINK is off: forget the saved link
+}
+if (-not $OwnTunnel -and $LinkNote -ne 'a NEW link') { $LinkNote += ' (only the /mcp- part: the trycloudflare address is new each start)' }
+Say "Using $LinkNote." 'DarkGray'
 $McpPath = "/mcp-$Secret"
 
 if ($Mode -eq 'Full') {

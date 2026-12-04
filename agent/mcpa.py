@@ -847,6 +847,72 @@ def cmd_run(a):
     sys.exit(code if isinstance(code, int) else 0)
 
 
+RESTART_SCRIPT = r"""
+$all = @(Get-CimInstance Win32_Process)
+$want = '__HASH__'
+$sha = [Security.Cryptography.SHA256]::Create()
+$helper = $null
+foreach ($p in $all | Where-Object { $_.CommandLine -like '*mcp-superassistant-proxy*' -and $_.CommandLine -like '*--streamableHttpPath*' }) {
+    $m = [regex]::Match($p.CommandLine, '/mcp-([0-9a-f]{48})')
+    if (-not $m.Success) { continue }
+    $h = -join ($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($m.Groups[1].Value)) | ForEach-Object { $_.ToString('x2') })
+    if ($h -ne $want) { continue }
+    $launcher = $all | Where-Object ProcessId -eq $p.ParentProcessId
+    $f = [regex]::Match([string]$launcher.CommandLine, '([A-Za-z]:\\[^"]*?Start-MCP\.ps1)')
+    if ($f.Success) { $helper = Join-Path (Split-Path -Parent $f.Groups[1].Value) 'Restart-MCP.ps1' }
+}
+if (-not $helper) { 'MCPA_RESTART: bridge for this link not found'; exit 3 }
+if (-not (Test-Path -LiteralPath $helper)) { 'MCPA_RESTART: this launcher has no Restart-MCP.ps1 (older release)'; exit 4 }
+& $helper -DelaySeconds __DELAY__ -SecretSha256 $want
+"""
+
+
+def restart_script(url: str, delay: int) -> str:
+    """PowerShell that hands the restart to Restart-MCP.ps1. Only a hash of the link goes to the PC command."""
+    m = re.search(r"/mcp-([0-9a-f]{48})/?$", url)
+    if not m:
+        die("restart needs an MCP-A link ending in /mcp-<48 hex>")
+    digest = hashlib.sha256(m.group(1).encode()).hexdigest()
+    return RESTART_SCRIPT.replace("__HASH__", digest).replace("__DELAY__", str(int(delay)))
+
+
+def cmd_restart(a):
+    """Restart the Windows bridge, keep the same link, and reconnect."""
+    state = load_state()
+    if state.get("mode") != "full" or state.get("platform") != "windows":
+        die("restart works on a FULL-mode Windows bridge only")
+    if ".trycloudflare.com/" in state.get("url", ""):
+        die("this is a quick trycloudflare link: after a restart its address changes, so the same link cannot be "
+            "kept. Ask the user to restart the bridge and paste the new link (or set up their own domain: "
+            "docs/custom-domain.md).")
+    guard(["restart the bridge: stops it and everything it started (tools, MCP-owned browser "
+           "windows, running commands); the link stays the same"], a.approved, "restart bridge")
+    if not 3 <= a.delay <= 600:
+        die("--delay must be between 3 and 600 seconds")
+    url = state["url"]
+    script = restart_script(url, a.delay)
+
+    async def schedule():
+        async with remote_from_state(state) as rem:
+            return await run_script(rem, state, script, timeout_s=60, quiet=False)
+    code, _ = run_async(schedule())
+    if code:
+        die("restart was not scheduled (see above)")
+    print(f"mcpa: waiting for the bridge to restart (~{a.delay + 15}s)...")
+    time.sleep(a.delay + 10)
+    deadline = time.time() + a.wait
+    while True:
+        try:
+            run_async(_connect(url))
+            print("mcpa: reconnected - same link")
+            return
+        except SystemExit:
+            if time.time() > deadline:
+                die("the bridge did not come back with the same link in time. Ask the user to look at the "
+                    "bridge window (the log is %TEMP%\\mcpa-restart.log on the PC).", 2)
+            time.sleep(10)
+
+
 def cmd_output(a):
     state = load_state()
 
@@ -1105,6 +1171,12 @@ def main():
     s.add_argument("-t", "--timeout", type=int, default=300, help="seconds to follow output (default 300)")
     s.add_argument("--approved", action="store_true", help="the user explicitly approved this risky action")
     s.set_defaults(func=cmd_run)
+
+    s = sub.add_parser("restart", help="restart the Windows bridge, keep the SAME link, reconnect (ask the user first)")
+    s.add_argument("--delay", type=int, default=15, help="seconds before the restart (default 15)")
+    s.add_argument("--wait", type=int, default=240, help="seconds to keep trying to reconnect (default 240)")
+    s.add_argument("--approved", action="store_true", help="the user explicitly approved restarting the bridge")
+    s.set_defaults(func=cmd_restart)
 
     s = sub.add_parser("output", help="continue reading a running process")
     s.add_argument("pid", type=int)

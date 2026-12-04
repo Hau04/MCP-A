@@ -132,5 +132,55 @@ class BrowserGate(unittest.TestCase):
         self.assertFalse(mcpa.browser_reasons("chrome-devtools.click", state))
 
 
+class RestartTest(unittest.TestCase):
+    URL = "https://mcp.example.com/mcp-" + "0123456789abcdef" * 3
+
+    def test_script_has_hash_not_link(self):
+        import hashlib
+        secret = self.URL.rsplit("/mcp-", 1)[1]
+        script = mcpa.restart_script(self.URL, 20)
+        self.assertNotIn(secret, script)
+        self.assertIn(hashlib.sha256(secret.encode()).hexdigest(), script)
+        self.assertIn("-DelaySeconds 20 -SecretSha256", script)
+        self.assertNotIn("__", script)
+        self.assertFalse(any(ord(c) > 127 for c in script))
+
+    def test_bad_link_rejected(self):
+        with self.assertRaises(SystemExit):
+            mcpa.restart_script("https://example.com/mcp", 15)
+
+    def test_needs_approval(self):
+        saved = mcpa.load_state
+        mcpa.load_state = lambda required=True: {"mode": "full", "platform": "windows", "url": self.URL}
+        try:
+            parser_args = type("A", (), {"approved": False, "delay": 15, "wait": 1})()
+            with self.assertRaises(SystemExit) as cm:
+                mcpa.cmd_restart(parser_args)
+            self.assertEqual(cm.exception.code, 3)
+        finally:
+            mcpa.load_state = saved
+
+    def test_quick_tunnel_refused(self):
+        saved = mcpa.load_state
+        quick = "https://abc-def.trycloudflare.com/mcp-" + "0123456789abcdef" * 3
+        mcpa.load_state = lambda required=True: {"mode": "full", "platform": "windows", "url": quick}
+        try:
+            with self.assertRaises(SystemExit) as cm:
+                mcpa.cmd_restart(type("A", (), {"approved": True, "delay": 15, "wait": 1})())
+            self.assertEqual(cm.exception.code, 1)
+        finally:
+            mcpa.load_state = saved
+
+    def test_files_mode_refused(self):
+        saved = mcpa.load_state
+        mcpa.load_state = lambda required=True: {"mode": "files", "platform": "windows", "url": self.URL}
+        try:
+            with self.assertRaises(SystemExit) as cm:
+                mcpa.cmd_restart(type("A", (), {"approved": True, "delay": 15, "wait": 1})())
+            self.assertEqual(cm.exception.code, 1)
+        finally:
+            mcpa.load_state = saved
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main(verbosity=1))

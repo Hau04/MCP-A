@@ -71,6 +71,10 @@ Everything (packages, logs, settings) is kept **in the same folder as the `.bat`
 
 **Own domain:** to get `https://mcp.your-domain.com/mcp-…` instead of a random trycloudflare link, see [`docs/custom-domain.md`](docs/custom-domain.md). The same applies to Docker.
 
+**Keep the same link:** set `set "KEEP_LINK=1"` in the `.bat` (or `-KeepLink`) and every start reuses the same `/mcp-…` secret. It is saved encrypted for your Windows user in `link-secret.dat`. Start once with `-NewLink` (or delete that file) for a fresh one, and set `KEEP_LINK=0` again to forget it. With your own domain the **whole link** then stays the same. A trycloudflare address still changes on every start.
+
+**Restart without a new link:** `Restart-MCP.ps1` (next to the `.bat` files) stops the running bridge and starts it again with the **same link**, e.g. after changing settings. Run `powershell -ExecutionPolicy Bypass -File Restart-MCP.ps1 -Check` to see what it would do. An AI agent can do this for you with `mcpa restart`, but only after you say yes. Everything the bridge started (tools, MCP-owned browser windows, running commands) restarts too.
+
 **Updating:** download the newest zip and replace the folder (or `git pull` / `gh repo sync` in a clone). The next start reinstalls the packages once.
 
 ## Docker
@@ -143,7 +147,7 @@ If you ask for something risky directly (“uninstall X”), that counts as your
 - fnOS / NAS: press **Stop** on the control page (or let auto-stop end it).
 - Linux: **Ctrl+C**, or `bash linux/start-mcp.sh stop` when detached.
 
-Every start makes a **new random link** (with [your own domain](docs/custom-domain.md), a new random `/mcp-…` path). Old links stop working forever. Sleep/shutdown also ends access.
+Every start makes a **new random link** (with [your own domain](docs/custom-domain.md), a new random `/mcp-…` path) unless you turned on `KEEP_LINK` (Windows). Old links stop working forever. Sleep/shutdown also ends access.
 
 ## License
 

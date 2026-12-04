@@ -40,7 +40,8 @@ All commands below are run from `~/MCP-A`. `mcpa` means `python3 agent/mcpa.py`.
 ### 3.1 The URL is a key to the user's computer
 * Never write it into any file, commit, gist, issue, PR, log, image or message to a third party. `mcpa` keeps it only in `/tmp/mcpa/` (not persisted, mode 600) and prints it masked (`…/mcp-…`).
 * Do not echo it back in full in chat. Do not put it in shell history files or scripts — pass it once to `connect`.
-* A restarted bridge has a **new** URL; the old one is dead forever. If you get “bridge offline”, ask for the current URL.
+* A bridge the user restarts by hand normally has a **new** URL; the old one is dead forever. If you get “bridge offline”, ask for the current URL. (Exception: Windows with `KEEP_LINK=1` keeps the `/mcp-…` part, so with the user's own domain the link stays the same.)
+* **Restarting the bridge yourself** (Windows FULL mode, own-domain link): `mcpa restart` runs the PC's `Restart-MCP.ps1`. It keeps the **same link** and reconnects automatically. It also stops everything the bridge started: running commands, idle-managed tools, MCP-owned browser windows. Ask first (“Restart the bridge now? Same link; running commands and MCP browser windows will close”) and run it with `--approved` after a yes. Never patch the launcher or kill the bridge processes by hand. It refuses trycloudflare links, because their address changes. Older launchers without `Restart-MCP.ps1` can't be restarted remotely.
 
 ### 3.2 Safety policy — what needs the user's OK
 
@@ -54,6 +55,7 @@ All commands below are run from `~/MCP-A`. `mcpa` means `python3 agent/mcpa.py`.
 | | **Sending data out** of the machine (uploads, POSTs, e-mail, copying files to other hosts) |
 | | **Using the user's Chrome** — once per bridge session, before the first browser tool (see *Chrome* below) |
 | | Stopping programs you did not start (unsaved work could be lost) |
+| | **Restarting the bridge** (`mcpa restart`) |
 
 When you ask: say **exactly** what will happen and why (“Delete `D:\old-build` (1.2 GB) to free space?”). One question can cover a clearly described batch. Approval is for that action only — not a blanket permission.
 

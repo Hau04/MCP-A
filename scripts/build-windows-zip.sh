@@ -4,7 +4,7 @@
 #
 # Zip layout (everything the Windows launcher needs, nothing else):
 #   MCP-A-Windows/
-#     START-MCP-FULL.bat  START-MCP-FILES.bat  Start-MCP.ps1
+#     START-MCP-FULL.bat  START-MCP-FILES.bat  Start-MCP.ps1  Restart-MCP.ps1
 #     runtime/package.json  runtime/package-lock.json
 #     runtime-chrome/package.json  runtime-chrome/package-lock.json   (Chrome control, Windows only)
 #     README - START HERE.txt  LICENSE.txt  VERSION.txt
@@ -27,6 +27,7 @@ mkdir -p "$D/runtime" "$D/runtime-chrome" "$D/runtime-edge"
 crlf windows/START-MCP-FULL.bat  "$D/START-MCP-FULL.bat"
 crlf windows/START-MCP-FILES.bat "$D/START-MCP-FILES.bat"
 crlf windows/Start-MCP.ps1       "$D/Start-MCP.ps1"
+crlf windows/Restart-MCP.ps1     "$D/Restart-MCP.ps1"
 cp windows/mcp-idle-bridge.js    "$D/mcp-idle-bridge.js"
 crlf windows/README.txt          "$D/README - START HERE.txt"
 crlf LICENSE                     "$D/LICENSE.txt"
