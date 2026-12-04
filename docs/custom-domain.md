@@ -61,6 +61,14 @@ The token lets anyone run your tunnel, i.e. receive the traffic for `mcp.example
 
 The link itself is protected the same way as before, by the random `/mcp-<secret>` path. Anyone with the full link can control the computer until you stop the bridge.
 
+### The same link every time (Windows)
+
+By default every start makes a new `/mcp-<secret>`. Set `set "KEEP_LINK=1"` in the `.bat` files (or start with `-KeepLink`) to keep it. Together with your own domain the **whole link** then stays the same, so you paste it once and keep using it. The secret is saved encrypted with Windows DPAPI in `link-secret.dat`: only your Windows user on this PC can read it. Start once with `-NewLink` (or delete the file) to change it, for example if you shared the link by mistake.
+
+A kept link is a long-lived key: anyone who has it can control the PC whenever the bridge runs. Stop the bridge when you don't need it.
+
+`Restart-MCP.ps1` restarts a running bridge with the same link (even without `KEEP_LINK`). Run it yourself, or let an AI agent run it with `mcpa restart` after it asks you.
+
 ## Problems
 
 | Message | Fix |

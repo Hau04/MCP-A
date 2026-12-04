@@ -10,6 +10,8 @@
     Both  : Chrome DevTools MCP = control YOUR everyday Chrome (all your logins), only when the
             agent uses a browser tool. One-time setup in Chrome: chrome://inspect/#remote-debugging
             (Files mode blocks file:// pages there, so Chrome cannot open files outside the folders)
+    Both  : Edge control (Microsoft Playwright MCP) = drive YOUR installed Microsoft Edge the same way,
+            via -browser=msedge (or attach to a running Edge with -EdgeCdp http://localhost:9222).
 
   Usage (normally just double-click START-MCP-FULL.bat or START-MCP-FILES.bat)
     powershell -ExecutionPolicy Bypass -File Start-MCP.ps1 -Mode Full
@@ -18,10 +20,18 @@
     add -DataDir "D:\MCP-A-data" to keep packages, logs and settings somewhere else
       (default: this folder - the one with the .bat files; or set DATA_DIR in the .bat files)
     add -NoChrome to leave out Chrome control
+    add -IdleSeconds 120 to set the idle shutdown delay (0 = always resident)
+    add -ExtraServers "C:\path\servers.json" for additional FULL-mode servers
+    add -NoEdge to leave out Edge control
+    add -EdgeCdp http://localhost:9222 to drive an Edge you started with --remote-debugging-port=9222
     add -TunnelToken <token> (or TUNNEL_TOKEN in the .bat files) to use YOUR Cloudflare domain instead
       of a random trycloudflare link - guide: https://github.com/Hau04/MCP-A/blob/main/docs/custom-domain.md
 
-  Every run creates a NEW random secret (and, without a tunnel token, a NEW tunnel URL).
+    add -KeepLink (or KEEP_LINK=1 in the .bat files) to keep the SAME link every start; the link
+      is saved encrypted for this Windows user (link-secret.dat). -NewLink makes a fresh one.
+
+  Without -KeepLink every run creates a NEW random secret (and, without a tunnel token, a NEW
+  tunnel URL). Restart-MCP.ps1 restarts a running bridge and keeps its link.
   Press Q (or close the window) to cut access.
 #>
 [CmdletBinding()]
@@ -35,7 +45,14 @@ param(
     [string]$TunnelHostname,
     [switch]$Update,
     [switch]$Yes,
-    [switch]$NoChrome
+    [switch]$NoChrome,
+    [switch]$NoEdge,
+    [string]$EdgeCdp,
+    [ValidateRange(0, 86400)]
+    [int]$IdleSeconds = 120,
+    [string]$ExtraServers,
+    [switch]$KeepLink,
+    [switch]$NewLink
 )
 
 $ErrorActionPreference = 'Stop'
@@ -68,6 +85,18 @@ $EmbeddedChromePackageJson = @'
   }
 }
 '@
+
+# Edge control (Windows only) - own folder so the shared runtime stays as is.
+# Pinned in runtime-edge\package.json + package-lock.json next to this script.
+$EmbeddedEdgePackageJson = @'
+{
+  "name": "mcp-a-runtime-edge",
+  "private": true,
+  "dependencies": {
+    "@playwright/mcp": "0.0.86"
+  }
+}
+'@
 # ---------------- data folder (packages, logs, settings, cloudflared.exe) ----------------
 # Default: the folder with the .bat files (release zip) or the repo root (git clone) - the folder
 # that holds runtime\package.json. Override: -DataDir "D:\path", or DATA_DIR in the .bat files
@@ -83,6 +112,11 @@ if (-not $DataDir -and $env:MCPA_DATA_DIR) { $DataDir = $env:MCPA_DATA_DIR }
 if (-not $TunnelToken -and $env:MCPA_TUNNEL_TOKEN) { $TunnelToken = $env:MCPA_TUNNEL_TOKEN }
 if (-not $TunnelHostname -and $env:MCPA_TUNNEL_HOSTNAME) { $TunnelHostname = $env:MCPA_TUNNEL_HOSTNAME }
 foreach ($v in 'MCPA_TUNNEL_TOKEN', 'TUNNEL_TOKEN') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+# Link options. MCPA_REUSE_SECRET is set only by Restart-MCP.ps1 for one restart. Both are removed
+# here so no MCP server inherits them (and the idle metadata cache sees the same environment).
+if (-not $KeepLink -and $env:MCPA_KEEP_LINK -match '^\s*(1|true|yes|on)\s*$') { $KeepLink = $true }
+$ReuseSecret = if ($env:MCPA_REUSE_SECRET) { $env:MCPA_REUSE_SECRET.Trim() } else { '' }
+foreach ($v in 'MCPA_KEEP_LINK', 'KEEP_LINK', 'MCPA_REUSE_SECRET') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
 $TunnelToken = if ($TunnelToken) { $TunnelToken.Trim().Trim('"').Trim() } else { '' }
 $TunnelHostname = if ($TunnelHostname) { ($TunnelHostname.Trim().Trim('"').Trim().ToLower() -replace '^https?://', '') -replace '/.*$', '' } else { '' }
 $OwnTunnel = [bool]$TunnelToken
@@ -175,6 +209,7 @@ if ($Mode -eq 'Full') {
     Say ' - The agent can read, create, edit, move and delete ANY file your user account can access.' 'Red'
     Say ' - The agent can run ANY terminal command (install software, start/stop programs, etc.).' 'Red'
     if (-not $NoChrome) { Say ' - After asking you in the chat, the agent can use YOUR Chrome: every site you are logged in to.' 'Red' }
+    if (-not $NoEdge) { Say ' - After asking you in the chat, the agent can also drive YOUR Microsoft Edge (your logins there too).' 'Red' }
     Say ' - Anyone who gets the URL printed below gets the same power. Never share it with anyone else.' 'Red'
     Say ' - Access ends the moment you press Q or close this window.' 'Red'
     if (-not $Yes) {
@@ -206,6 +241,10 @@ if ($Mode -eq 'Full') {
     if (-not $NoChrome) {
         Say 'After asking you in the chat, it can also use YOUR Chrome: every site you are logged in to.' 'Yellow'
         Say '(Start with -NoChrome to leave that out.)' 'DarkGray'
+    }
+    if (-not $NoEdge) {
+        Say 'After asking you in the chat, it can also drive YOUR Microsoft Edge: every site you are logged in to.' 'Yellow'
+        Say '(Start with -NoEdge to leave that out.)' 'DarkGray'
     }
 }
 
@@ -372,12 +411,94 @@ if (-not $NoChrome) {
     }
 }
 
+# ---------------- Edge control (optional, Windows only) ----------------
+# Microsoft Playwright MCP drives the user's installed Microsoft Edge via the msedge channel
+# (no separate browser download). A failed install only turns Edge control off.
+$EdgeJs = ''
+if (-not $NoEdge) {
+    Step 'Checking Edge control (Microsoft Playwright MCP)'
+    $EdgeRuntime = Join-Path $Home2 'runtime-edge'
+    $EdgeJsPath  = Join-Path $EdgeRuntime 'node_modules\@playwright\mcp\cli.js'
+    $RepoEdge    = Join-Path $PSScriptRoot 'runtime-edge'
+    $RepoEdgePkg = Join-Path $RepoEdge 'package.json'
+    $RepoEdgeLock = Join-Path $RepoEdge 'package-lock.json'
+    $UseRepoEdge = (Test-Path $RepoEdgePkg) -and (Test-Path $RepoEdgeLock)
+    if ($UseRepoEdge) {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        [byte[]]$bytes = [IO.File]::ReadAllBytes($RepoEdgePkg) + [IO.File]::ReadAllBytes($RepoEdgeLock)
+        $WantE = -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+    } else {
+        $WantE = 'embedded-edge-0.0.86'
+    }
+    $MarkerE = Join-Path $EdgeRuntime '.mcpa-installed'
+    $HaveE = if (Test-Path $MarkerE) { (Get-Content $MarkerE -Raw).Trim() } else { '' }
+    if ($Update -or ($WantE -ne $HaveE) -or -not (Test-Path $EdgeJsPath)) {
+        Say 'Installing @playwright/mcp (Playwright MCP tracks Playwright pre-releases)...' 'Yellow'
+        New-Item -ItemType Directory -Force -Path $EdgeRuntime | Out-Null
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        Push-Location $EdgeRuntime
+        try {
+            if ($UseRepoEdge) {
+                if ([IO.Path]::GetFullPath($RepoEdge).TrimEnd('\') -ne [IO.Path]::GetFullPath($EdgeRuntime).TrimEnd('\')) {
+                    Copy-Item -LiteralPath $RepoEdgePkg, $RepoEdgeLock -Destination $EdgeRuntime -Force
+                }
+                & $NpmCmd ci --ignore-scripts --no-audit --no-fund --loglevel=error | Out-Host
+            } else {
+                [IO.File]::WriteAllText((Join-Path $EdgeRuntime 'package.json'), $EmbeddedEdgePackageJson, $utf8)
+                $oldLock = Join-Path $EdgeRuntime 'package-lock.json'
+                if (Test-Path $oldLock) { Remove-Item -LiteralPath $oldLock -Force }
+                & $NpmCmd install --ignore-scripts --no-audit --no-fund --loglevel=error | Out-Host
+            }
+            if ($LASTEXITCODE -eq 0) { [IO.File]::WriteAllText($MarkerE, $WantE, $utf8) }
+        } catch {
+            Say "Edge control install failed: $($_.Exception.Message)" 'Yellow'
+        } finally { Pop-Location }
+    }
+    if (Test-Path $EdgeJsPath) {
+        $EdgeJs = $EdgeJsPath
+        Say 'Edge control ready (Microsoft Playwright MCP, drives your installed Microsoft Edge).' 'Green'
+        Say 'To let the agent use YOUR logged-in Edge, start Edge with remote debugging, e.g.:' 'Yellow'
+        Say '  & "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --remote-debugging-port=9222' 'Yellow'
+        Say 'then run this script with  -EdgeCdp http://localhost:9222  (or just let it launch a fresh Edge).' 'Yellow'
+    } else {
+        Say 'Edge control could not be installed - continuing without it (try -Update later).' 'Yellow'
+    }
+}
+
 # ---------------- secret + config ----------------
-Step 'Creating a fresh secret and config'
-$bytes = New-Object byte[] 24
-$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$Secret = ([BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+Step 'Preparing the secret link and config'
+# The secret in the link is the key to this bridge. It is new on every start unless
+# -KeepLink keeps it (stored with Windows DPAPI: only this Windows user can read it) or
+# Restart-MCP.ps1 hands the current one over for a restart.
+$SecretFile = Join-Path $Home2 'link-secret.dat'
+$Secret = ''
+$LinkNote = 'a NEW link'
+if ($ReuseSecret -match '^[0-9a-f]{48}$') {
+    $Secret = $ReuseSecret
+    $LinkNote = 'the SAME link as before the restart'
+} elseif ($KeepLink -and -not $NewLink -and (Test-Path -LiteralPath $SecretFile)) {
+    try {
+        $secure = (Get-Content -LiteralPath $SecretFile -Raw).Trim() | ConvertTo-SecureString
+        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+        try { $saved = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+        if ($saved -match '^[0-9a-f]{48}$') { $Secret = $saved; $LinkNote = 'the SAME link as last time (KEEP_LINK)' }
+    } catch { Say 'The saved link could not be read - making a new one.' 'Yellow' }
+}
+if (-not $Secret) {
+    $bytes = New-Object byte[] 24
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($bytes)
+    $Secret = ([BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+}
+if ($KeepLink) {
+    ConvertTo-SecureString $Secret -AsPlainText -Force | ConvertFrom-SecureString |
+        Set-Content -LiteralPath $SecretFile -Encoding ASCII
+} elseif (Test-Path -LiteralPath $SecretFile) {
+    Remove-Item -LiteralPath $SecretFile -Force   # KEEP_LINK is off: forget the saved link
+}
+if (-not $OwnTunnel -and $LinkNote -ne 'a NEW link') { $LinkNote += ' (only the /mcp- part: the trycloudflare address is new each start)' }
+Say "Using $LinkNote." 'DarkGray'
 $McpPath = "/mcp-$Secret"
 
 if ($Mode -eq 'Full') {
@@ -403,8 +524,59 @@ if ($ChromeJs) {
         env     = [ordered]@{ CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS = '1'; CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS = '1' }
     }
 }
+if ($EdgeJs) {
+    # Microsoft Playwright MCP, driving the user's installed Microsoft Edge (channel msedge - no extra
+    # browser download). With -EdgeCdp it attaches to an Edge the user started with
+    # --remote-debugging-port=9222 instead of launching a fresh one.
+    $edgeArgs = @($EdgeJs, '--browser=msedge')
+    if ($EdgeCdp) { $edgeArgs += @('--cdp-endpoint', $EdgeCdp) }
+    $servers['edge-devtools'] = [ordered]@{
+        command = $NodeExe
+        args    = $edgeArgs
+    }
+}
+# Extra server definitions are read separately: the generated config is overwritten each run.
+# FULL only: arbitrary tools in FILES mode could bypass its folder restrictions.
+$idleNames = @('chrome-devtools', 'edge-devtools')
+if ($ExtraServers) {
+    if ($Mode -ne 'Full') { Fail '-ExtraServers is supported only in FULL mode.' }
+    $extra = Get-Content -LiteralPath $ExtraServers -Raw | ConvertFrom-Json
+    foreach ($entry in $extra.mcpServers.PSObject.Properties) {
+        $name = $entry.Name
+        if ($name -notmatch '^[a-zA-Z0-9_-]+$' -or $servers.Contains($name)) {
+            Fail "Invalid or duplicate extra server name: $name"
+        }
+        $definition = [ordered]@{}
+        foreach ($property in $entry.Value.PSObject.Properties) {
+            if ($property.Name -ne 'mcpaIdleSafe') { $definition[$property.Name] = $property.Value }
+        }
+        $servers[$name] = $definition
+        if ($entry.Value.mcpaIdleSafe -eq $true) {
+            if (-not $definition['command'] -or $definition['url']) {
+                Fail "Idle mode requires a local stdio command: $name"
+            }
+            $idleNames += $name
+        }
+    }
+}
+if ($IdleSeconds -gt 0) {
+    $IdleBridge = Join-Path $PSScriptRoot 'mcp-idle-bridge.js'
+    if (-not (Test-Path -LiteralPath $IdleBridge)) { Fail "Missing idle adapter: $IdleBridge" }
+    $CacheDir = Join-Path $Home2 'idle-cache'
+    New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
+    foreach ($name in $idleNames) {
+        if (-not $servers.Contains($name)) { continue }
+        $server = $servers[$name]
+        $target = $server['command']
+        $targetArgs = @($server['args'])
+        $server['command'] = $NodeExe
+        $server['args'] = @($IdleBridge, '--idle', "$IdleSeconds", '--cache',
+            (Join-Path $CacheDir "$name.json"), '--', $target) + $targetArgs
+        Say "On-demand server: $name (stops after ${IdleSeconds}s idle)" 'DarkGray'
+    }
+}
 $config = [ordered]@{ mcpServers = $servers }
-$json = $config | ConvertTo-Json -Depth 6
+$json = $config | ConvertTo-Json -Depth 20
 [IO.File]::WriteAllText($ConfigPath, $json, (New-Object Text.UTF8Encoding($false)))
 Say "Config written to $ConfigPath"
 

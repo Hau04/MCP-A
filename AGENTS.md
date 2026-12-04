@@ -40,7 +40,8 @@ All commands below are run from `~/MCP-A`. `mcpa` means `python3 agent/mcpa.py`.
 ### 3.1 The URL is a key to the user's computer
 * Never write it into any file, commit, gist, issue, PR, log, image or message to a third party. `mcpa` keeps it only in `/tmp/mcpa/` (not persisted, mode 600) and prints it masked (`…/mcp-…`).
 * Do not echo it back in full in chat. Do not put it in shell history files or scripts — pass it once to `connect`.
-* A restarted bridge has a **new** URL; the old one is dead forever. If you get “bridge offline”, ask for the current URL.
+* A bridge the user restarts by hand normally has a **new** URL; the old one is dead forever. If you get “bridge offline”, ask for the current URL. (Exception: Windows with `KEEP_LINK=1` keeps the `/mcp-…` part, so with the user's own domain the link stays the same.)
+* **Restarting the bridge yourself** (Windows FULL mode, own-domain link): `mcpa restart` runs the PC's `Restart-MCP.ps1`. It keeps the **same link** and reconnects automatically. It also stops everything the bridge started: running commands, idle-managed tools, MCP-owned browser windows. Ask first (“Restart the bridge now? Same link; running commands and MCP browser windows will close”) and run it with `--approved` after a yes. Never patch the launcher or kill the bridge processes by hand. It refuses trycloudflare links, because their address changes. Older launchers without `Restart-MCP.ps1` can't be restarted remotely.
 
 ### 3.2 Safety policy — what needs the user's OK
 
@@ -54,6 +55,7 @@ All commands below are run from `~/MCP-A`. `mcpa` means `python3 agent/mcpa.py`.
 | | **Sending data out** of the machine (uploads, POSTs, e-mail, copying files to other hosts) |
 | | **Using the user's Chrome** — once per bridge session, before the first browser tool (see *Chrome* below) |
 | | Stopping programs you did not start (unsaved work could be lost) |
+| | **Restarting the bridge** (`mcpa restart`) |
 
 When you ask: say **exactly** what will happen and why (“Delete `D:\old-build` (1.2 GB) to free space?”). One question can cover a clearly described batch. Approval is for that action only — not a blanket permission.
 
@@ -113,6 +115,8 @@ Only `read`, `write`, `upload`/`download` (text files only) and `tools`/`call` w
 
 ### Chrome (Windows bridges)
 If `connect` shows `browser : Chrome control available`, the `chrome-devtools.*` tools drive **the user's own everyday Chrome**: their real tabs, logged in to everything (mail, bank, shops). Chrome is visible on their screen.
+
+**Edge control** works the same way (Microsoft Playwright MCP, server key `edge-devtools`, driving the installed Microsoft Edge via the `msedge` channel). It is on by default; pass `-NoEdge` to the launcher to disable it, or `-EdgeCdp http://localhost:9222` to attach to an Edge you started with `--remote-debugging-port=9222`. The same once-per-session chat confirmation applies.
 
 **Ask first, once per session.** Before your first browser tool, ask in one line what you will do in Chrome and why (“May I use your Chrome to open the Shopee order page and read the tracking number?”). `mcpa` blocks every browser tool (exit 3) until then. After a clear yes, re-run that call with `--approved`; Chrome is then allowed until the next `connect`. A new bridge link means asking again. If the user says no, do the task without the browser or stop.
 ```bash
@@ -175,5 +179,15 @@ More detail: `docs/troubleshooting.md`, `docs/architecture.md`, `docs/security.m
 
 ## 8. Working on this repo itself
 
-* Client: `agent/mcpa.py` (single file, Python ≥ 3.10, deps `mcp`, `httpx`). Launchers: `windows/Start-MCP.ps1` (+ the two `.bat`), `linux/start-mcp.sh`, and `nas/panel.js` + `nas/docker-compose.yml` (NAS control page; CI runs the real compose file with `scripts/nas-smoke.sh`). Release: `gh release create vX.Y.Z --target main --generate-notes` → `.github/workflows/release.yml` builds and attaches `MCP-A-Windows.zip` (`scripts/build-windows-zip.sh`) and `MCP-A-NAS.tar.gz` (`scripts/build-nas-tar.sh`). The NAS compose file uses `MCPA_VERSION: "latest"`, so a container restart picks up a new release. Pinned Node packages: `runtime/package.json` + `package-lock.json` (both launchers install them with `npm ci`).
+* Client: `agent/mcpa.py` (single file, Python ≥ 3.10, deps `mcp`, `httpx`). Launchers: `windows/Start-MCP.ps1` (+ the two `.bat`), `linux/start-mcp.sh`, and `nas/panel.js` + `nas/docker-compose.yml` (NAS control page; CI runs the real compose file with `scripts/nas-smoke.sh`). The optional Windows Edge control uses `windows/runtime-edge/` (pinned `@playwright/mcp`, installed with `npm ci`). Release: `gh release create vX.Y.Z --target main --generate-notes` → `.github/workflows/release.yml` builds and attaches `MCP-A-Windows.zip` (`scripts/build-windows-zip.sh`) and `MCP-A-NAS.tar.gz` (`scripts/build-nas-tar.sh`). The NAS compose file uses `MCPA_VERSION: "latest"`, so a container restart picks up a new release. Pinned Node packages: `runtime/package.json` + `package-lock.json` (both launchers install them with `npm ci`).
 * Keep `windows/*.ps1|*.bat` ASCII with CRLF (Windows PowerShell 5.1 reads BOM-less files as ANSI); `*.sh` LF. CI checks Python syntax, shellcheck and PowerShell parsing.
+
+### Windows on-demand server lifecycle
+
+Chrome and Edge MCPs use `windows/mcp-idle-bridge.js` (120-second idle shutdown).
+Bridge startup does not start them (only a never-discovered server starts once); outdated metadata is re-checked on the next real call. Tool calls
+wake a fresh server, not a preserved session. Do not promise state preservation
+or that the user's attached browsers will close. Desktop Commander, Filesystem,
+the proxy and tunnel remain resident. Other FULL-mode stdio servers can opt in
+with `mcpaIdleSafe: true` in `-ExtraServers`; never opt in stateful servers with
+jobs, subscriptions or asynchronous tasks. See `docs/idle-servers.md`.

@@ -57,16 +57,23 @@ The launchers are in the `windows` folder.
 
 **Chrome control (Windows):** both modes also let the AI use **your own Chrome** (your tabs and logins, in a normal window) when a task needs a browser. The AI **asks you in the chat first** (once each time you start the bridge) and can't use Chrome until you say yes. One-time setup: open `chrome://inspect/#remote-debugging` in Chrome, turn it on, and click **Allow** when Chrome asks. Once allowed, the AI can see every site you are logged in to — start with `-NoChrome` if you never want that.
 
+**Edge control (Windows):** the same applies to **your Microsoft Edge** via Microsoft's Playwright MCP (`-browser=msedge`, no extra download). It is on by default — start with `-NoEdge` to disable it, or `-EdgeCdp http://localhost:9222` to drive an Edge you started with `--remote-debugging-port=9222`. The AI still asks you first, once per session.
+
 If Windows SmartScreen warns about the `.bat`, choose *More info → Run anyway* (it only starts `Start-MCP.ps1` next to it — read it if you like). To avoid the warning for a downloaded zip: right-click it → *Properties* → tick *Unblock* before extracting.
 
 Advanced (PowerShell):
 ```powershell
 powershell -ExecutionPolicy Bypass -File windows\Start-MCP.ps1 -Mode Files -Folders "C:\Users\me\Documents","D:\Projects"
 #   -Port 3006   -Update (reinstall packages)   -Yes (skip questions)   -NoChrome (no Chrome control)
+#   -NoEdge (no Edge control)   -EdgeCdp http://localhost:9222 (drive a running Edge)
 ```
 Everything (packages, logs, settings) is kept **in the same folder as the `.bat` files**: `runtime\`, `logs\` and `mcp-config.json`. To use another folder, open the `.bat` file in Notepad and set `set "DATA_DIR=D:\MCP-A-data"`, or pass `-DataDir`. To remove everything, delete the folder.
 
 **Own domain:** to get `https://mcp.your-domain.com/mcp-…` instead of a random trycloudflare link, see [`docs/custom-domain.md`](docs/custom-domain.md). The same applies to Docker.
+
+**Keep the same link:** set `set "KEEP_LINK=1"` in the `.bat` (or `-KeepLink`) and every start reuses the same `/mcp-…` secret. It is saved encrypted for your Windows user in `link-secret.dat`. Start once with `-NewLink` (or delete that file) for a fresh one, and set `KEEP_LINK=0` again to forget it. With your own domain the **whole link** then stays the same. A trycloudflare address still changes on every start.
+
+**Restart without a new link:** `Restart-MCP.ps1` (next to the `.bat` files) stops the running bridge and starts it again with the **same link**, e.g. after changing settings. Run `powershell -ExecutionPolicy Bypass -File Restart-MCP.ps1 -Check` to see what it would do. An AI agent can do this for you with `mcpa restart`, but only after you say yes. Everything the bridge started (tools, MCP-owned browser windows, running commands) restarts too.
 
 **Updating:** download the newest zip and replace the folder (or `git pull` / `gh repo sync` in a clone). The next start reinstalls the packages once.
 
@@ -121,6 +128,7 @@ The AI installs its small client, connects, tells you which computer it reached 
 | Read / write files | anywhere your user can | only inside the folders you chose |
 | Run commands / install software | ✅ (PowerShell / bash) | ❌ |
 | Use your Chrome (Windows) | ✅ | ✅ (but no `file://` pages) |
+| Use your Edge (Windows) | ✅ | ✅ |
 | Uses | [Desktop Commander](https://github.com/wonderwhy-er/DesktopCommanderMCP) | [MCP filesystem server](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem) |
 | Good for | coding, setting things up, fixing problems | “organise / edit these documents” |
 
@@ -139,8 +147,14 @@ If you ask for something risky directly (“uninstall X”), that counts as your
 - fnOS / NAS: press **Stop** on the control page (or let auto-stop end it).
 - Linux: **Ctrl+C**, or `bash linux/start-mcp.sh stop` when detached.
 
-Every start makes a **new random link** (with [your own domain](docs/custom-domain.md), a new random `/mcp-…` path). Old links stop working forever. Sleep/shutdown also ends access.
+Every start makes a **new random link** (with [your own domain](docs/custom-domain.md), a new random `/mcp-…` path) unless you turned on `KEEP_LINK` (Windows). Old links stop working forever. Sleep/shutdown also ends access.
 
 ## License
 
 [MIT](LICENSE) © 2026 Hau04. Uses [MCP SuperAssistant proxy](https://github.com/srbhptl39/MCP-SuperAssistant), [Desktop Commander](https://github.com/wonderwhy-er/DesktopCommanderMCP), the [MCP filesystem server](https://github.com/modelcontextprotocol/servers) and [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) (each under its own license).
+
+### Lower-RAM Windows servers
+
+Chrome and Edge MCPs use on-demand adapters with a 120-second idle shutdown.
+Other restart-safe stdio servers can opt in. Existing user browsers and the core
+connection are not stopped. See [idle-server behavior and configuration](docs/idle-servers.md).

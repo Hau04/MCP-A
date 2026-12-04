@@ -72,6 +72,18 @@ Don't want it? Turn remote debugging off again in chrome://inspect, or add
 -NoChrome at the end of the powershell line in the .bat file.
 
 
+
+EDGE CONTROL
+-------------
+Both .bat files can also let the AI drive YOUR installed Microsoft Edge, using Microsoft's
+Playwright MCP (no extra browser download - it uses the Edge you already have). The AI asks you
+in the chat first (once each time you start the bridge) and cannot use Edge until you say yes.
+One-time setup to control your real, logged-in Edge:
+  1. Close Edge, then start it with remote debugging enabled, e.g. in PowerShell:
+       & "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --remote-debugging-port=9222
+  2. Run the .bat with  -EdgeCdp http://localhost:9222  added to the powershell line
+     (or just double-click and let it open a fresh Edge for the AI).
+Don't want it? Add  -NoEdge  at the end of the powershell line in the .bat file.
 UPDATING / REMOVING
 -------------------
 - Update: download the newest MCP-A-Windows.zip from
@@ -99,5 +111,29 @@ public hostname -> HTTP 127.0.0.1:3006, and put its token in the .bat files:
     set "TUNNEL_TOKEN=eyJhIjoi..."
 Step-by-step: https://github.com/Hau04/MCP-A/blob/main/docs/custom-domain.md
 
+SAME LINK EVERY START (optional)
+--------------------------------
+In the .bat files change  set "KEEP_LINK=0"  to  set "KEEP_LINK=1".
+The secret part of the link (/mcp-...) is then kept, saved encrypted for your
+Windows user in link-secret.dat. With your own domain the whole link stays the
+same; a random trycloudflare address still changes on each start.
+New link once: start with -NewLink, or delete link-secret.dat.
+Forget it: set KEEP_LINK=0 again.
+
+RESTART WITH THE SAME LINK
+--------------------------
+Restart-MCP.ps1 stops the running bridge and starts it again with the same link:
+    powershell -ExecutionPolicy Bypass -File Restart-MCP.ps1 -Check   (only shows)
+    powershell -ExecutionPolicy Bypass -File Restart-MCP.ps1
+Everything the bridge started (tools, MCP browser windows, commands) restarts.
+An AI agent may do this only after you say yes. Log: %TEMP%\mcpa-restart.log
+
 Logs (for troubleshooting): the logs folder here (or in your DATA_DIR)
 License: MIT (see LICENSE.txt)
+
+LOWER RAM: Chrome/Edge MCP servers stop after 120 seconds idle.
+The first discovery warms a metadata cache; later tool calls wake them.
+This restarts servers, not true hibernation: MCP-owned Edge tabs may be lost.
+Your existing Chrome / externally attached Edge is not closed.
+Use -IdleSeconds 0 to disable, or -ExtraServers for opt-in restart-safe tools.
+Core bridge tools remain resident. See docs/idle-servers.md in the repository.

@@ -1,0 +1,7 @@
+{
+  "name": "mcp-a-runtime-edge",
+  "private": true,
+  "dependencies": {
+    "@playwright/mcp": "0.0.86"
+  }
+}
