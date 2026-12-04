@@ -16,10 +16,11 @@ param(
     [int]$DelaySeconds = 15,
     [string]$SecretSha256,
     [switch]$Check,
-    [switch]$Detached
+    [switch]$Detached,
+    [string]$LogFile   # internal: the helper writes to the same log as the caller
 )
 $ErrorActionPreference = 'Stop'
-$Log = Join-Path $env:TEMP 'mcpa-restart.log'
+$Log = if ($LogFile) { $LogFile } else { Join-Path $env:TEMP 'mcpa-restart.log' }
 function Log([string]$s) {
     $line = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $s
     Add-Content -LiteralPath $Log -Value $line
@@ -29,16 +30,23 @@ function Sha256([string]$s) {
     $h = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($s))
     -join ($h | ForEach-Object { $_.ToString('x2') })
 }
+# One spelling per file: 8.3 short names (C:\Users\RUNNER~1\...) and long names compare equal.
+$Fso = New-Object -ComObject Scripting.FileSystemObject
+function Canonical([string]$path) {
+    try { $Fso.GetFile($path).ShortPath.ToLower() } catch { $path.ToLower() }
+}
 function Find-Bridge {
-    $launcherPath = (Join-Path $PSScriptRoot 'Start-MCP.ps1').ToLower()
+    $launcherPath = Canonical (Join-Path $PSScriptRoot 'Start-MCP.ps1')
     $all = @(Get-CimInstance Win32_Process)
     $found = @()
     foreach ($p in $all | Where-Object { $_.CommandLine -like '*mcp-superassistant-proxy*' -and $_.CommandLine -like '*--streamableHttpPath*' }) {
         $m = [regex]::Match($p.CommandLine, '/mcp-([0-9a-f]{48})')
         if (-not $m.Success) { continue }
         $launcher = $all | Where-Object ProcessId -eq $p.ParentProcessId
-        if (-not $launcher -or -not $launcher.CommandLine -or
-            $launcher.CommandLine.ToLower().IndexOf($launcherPath) -lt 0) { continue }
+        if (-not $launcher -or -not $launcher.CommandLine) { continue }
+        $lp = [regex]::Match($launcher.CommandLine, '(?i)([A-Za-z]:\\[^"]*?Start-MCP\.ps1)')
+        if (-not $lp.Success -or -not (Test-Path -LiteralPath $lp.Groups[1].Value)) { continue }
+        if ((Canonical $lp.Groups[1].Value) -ne $launcherPath) { continue }
         if ($SecretSha256 -and (Sha256 $m.Groups[1].Value) -ne $SecretSha256.ToLower()) { continue }
         $window = $all | Where-Object ProcessId -eq $launcher.ParentProcessId
         $bat = ''
@@ -78,7 +86,7 @@ if (-not $Detached) {
     }
     $self = $MyInvocation.MyCommand.Path
     $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $self +
-           '" -Detached -DelaySeconds ' + $DelaySeconds
+           '" -Detached -DelaySeconds ' + $DelaySeconds + ' -LogFile "' + $Log + '"'
     if ($SecretSha256) { $cmd += ' -SecretSha256 ' + $SecretSha256 }
     # Created by WMI, so it is not a child of the bridge and survives stopping it.
     $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $PSScriptRoot }

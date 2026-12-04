@@ -17,7 +17,9 @@ Wait-Process -Id $p.Id
 '@)
 [IO.File]::WriteAllText("$dir\START-TEST.bat", "@echo off`r`nset `"MCPA_TEST_PORT=$Port`"`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Start-MCP.ps1`" -Mode Full -Yes`r`n")
 function Listening { [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) }
-function Proxy { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$dir*fake-mcp-superassistant-proxy*" }) }
+# Match on the unique folder name: Windows may spell the parent path long or 8.3-short (C:\Users\RUNNER~1).
+$leaf = Split-Path -Leaf $dir
+function Proxy { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$leaf*fake-mcp-superassistant-proxy*" }) }
 function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; "ok - $what" }
 function Sha([string]$s) { -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($s)) | ForEach-Object { $_.ToString('x2') }) }
 if (Listening) { throw "port $Port is busy" }
@@ -27,6 +29,7 @@ try {
     for ($i = 0; $i -lt 30 -and -not (Listening); $i++) { Start-Sleep 1 }
     Check (Listening) 'fake bridge started'
     $old = @(Proxy)[0]
+    Check ([bool]$old) 'fake proxy process found'
     $secret = [regex]::Match($old.CommandLine, '/mcp-([0-9a-f]{48})').Groups[1].Value
     $check = & "$dir\Restart-MCP.ps1" -Check
     Check (($check -join ' ') -like '*Bridge found*START-TEST.bat*same link*') 'Restart-MCP -Check finds the bridge and its .bat'
@@ -58,6 +61,6 @@ try {
     Check (-not (($log -join "`n").Contains($secret))) 'the log never contains the link'
     'ALL RESTART CHECKS PASSED'
 } finally {
-    $w = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'cmd.exe' -and $_.CommandLine -like "*$dir*START-TEST.bat*" })
+    $w = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'cmd.exe' -and $_.CommandLine -like "*$leaf*START-TEST.bat*" })
     foreach ($p in $w) { & taskkill.exe /PID $p.ProcessId /T /F | Out-Null }
 }
