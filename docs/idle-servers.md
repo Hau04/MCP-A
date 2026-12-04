@@ -16,7 +16,10 @@ is claimed without measuring on the target machine.
   been discovered (no metadata cache at all) starts once to report its tools,
   then stops after the idle time. Once cached, initialize/list/ping are answered
   without starting it. Cache entries include list pagination parameters and
-  client initialization parameters.
+  client initialization parameters. A list the server never advertised (the
+  proxy asks every server for `resources/list` at startup) is answered with
+  "method not found" from the cached capabilities, so it does not wake the
+  server either.
 * The next real tool call starts a fresh server. Requests in progress, including
   long-running calls and server-to-client requests, prevent idle shutdown.
 * MCP-owned browser processes in the server's process tree are stopped too.

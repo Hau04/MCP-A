@@ -125,3 +125,28 @@ else{n++;r({content:[]});console.log(JSON.stringify({jsonrpc:'2.0',method:'notif
   const saved=JSON.parse(fs.readFileSync(cache,'utf8'));
   assert.ok(Object.keys(saved.entries).length+Object.keys(saved.stale).length>=2);
 });
+test('lists the server never advertised do not wake it (proxy asks resources/list at startup)',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mcpa-idle-'));
+  const events=path.join(dir,'starts'), cache=path.join(dir,'cache.json');
+  const opts=['--idle','1','--cache',cache], target=[process.execPath,fixture,events];
+  const starts=()=>fs.existsSync(events)?fs.readFileSync(events,'utf8').trim().split('\n').length:0;
+  // What mcp-superassistant-proxy sends to each server when the bridge starts.
+  const proxyStartup=async c=>{
+    assert.ok((await c.request('initialize',init)).result); c.notify('notifications/initialized');
+    assert.ok((await c.request('tools/list')).result);
+    const r=await c.request('resources/list',{});
+    assert.equal(r.error?.code,-32601,'unsupported list answered like the server would');
+  };
+  let c=client(opts,target,{IDLE_FIXTURE_TOOL:'a'});
+  try { await proxyStartup(c); } finally { await c.close(); }
+  assert.equal(starts(),1,'first ever start learns the tools once');
+  for (const tool of ['a','b']) {  // same settings, then changed settings (outdated cache)
+    c=client(opts,target,{IDLE_FIXTURE_TOOL:tool});
+    try { await proxyStartup(c); await delay(200); } finally { await c.close(); }
+    assert.equal(starts(),1,'bridge startup must not wake the server ('+tool+')');
+  }
+  // Without any cached capabilities the request still goes to the real server.
+  c=client(['--idle','1'],target);
+  try { await c.request('initialize',init); assert.equal((await c.request('resources/list',{})).error?.code,-32601); }
+  finally { await c.close(); }
+});
