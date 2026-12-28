@@ -1,6 +1,6 @@
 # MCP-A
 
-**Let an AI agent (an Arena.ai Agent Mode chat) work on your own computer — Windows PC or Linux / Feiniu OS (fnOS) NAS — safely, and only while you allow it.**
+**Let an AI agent (Arena.ai Agent Mode, WorkBuddy AI, or any Streamable HTTP MCP client) work on your own computer — Windows PC or Linux / Feiniu OS (fnOS) NAS — safely, and only while you allow it.**
 
 You start a small bridge on your computer. It prints a secret link. You paste the link into the chat. The AI can then read and edit files and run commands for you. Close the bridge and the access is gone.
 
@@ -19,6 +19,7 @@ AI chat sandbox ──HTTPS──▶ Cloudflare tunnel ──▶ bridge on your 
 - [Docker](#docker)
 - [Linux with a terminal](#linux-with-a-terminal)
 - [Using it in a new Arena chat](#using-it-in-a-new-arena-chat)
+- [Using it in WorkBuddy AI](#using-it-in-workbuddy-ai)
 - [Two modes](#two-modes)
 - [What the AI will and won't do on its own](#what-the-ai-will-and-wont-do-on-its-own)
 - [Stopping](#stopping)
@@ -69,6 +70,7 @@ powershell -ExecutionPolicy Bypass -File windows\Start-MCP.ps1 -Mode Files -Fold
 #   -Port 3006   -Update (reinstall packages)   -Yes (skip questions)   -NoChrome (no Chrome control)
 #   -NoEdge (no Edge control)   -EdgeCdp http://localhost:9222 (drive a running Edge)
 #   -NoExtras (no on-demand PowerPoint/Excel/Gemini)   -ExtraServers C:\path\servers.json
+#   -LocalOnly (skip Cloudflare tunnel; 127.0.0.1 only for WorkBuddy / local MCP clients)
 ```
 Everything (packages, logs, settings) is kept **in the same folder as the `.bat` files**: `runtime\`, `logs\` and `mcp-config.json`. To use another folder, open the `.bat` file in Notepad and set `set "DATA_DIR=D:\MCP-A-data"`, or pass `-DataDir`. To remove everything, delete the folder.
 
@@ -123,6 +125,23 @@ Task: <what you want done on my PC>
 ```
 
 The AI installs its small client, connects, tells you which computer it reached (user, PC name, OS, mode) and starts working. It explains each command on your PC in one line before running it.
+
+## Using it in WorkBuddy AI
+
+WorkBuddy AI connects natively to MCP-A's Streamable HTTP endpoint — no Linux sandbox or `mcpa.py` needed:
+
+1. Start MCP-A on your PC (use `-KeepLink -LocalOnly` if you only need local WorkBuddy access, or copy the `Local URL (WorkBuddy)` printed in the green box when running alongside Arena.ai).
+2. Add the URL to `~/.workbuddy-ai/mcp.json` under `mcpServers`:
+   ```json
+   {
+     "mcpServers": {
+       "mcp-a": { "url": "http://127.0.0.1:3006/mcp-<your-secret>" }
+     }
+   }
+   ```
+3. Open **Custom Connectors** in WorkBuddy and click **Trust** on `mcp-a`.
+
+Full guide (including remote NAS / PC setup): **[`docs/workbuddy.md`](docs/workbuddy.md)**.
 
 ## Two modes
 

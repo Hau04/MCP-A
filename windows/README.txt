@@ -45,7 +45,12 @@ FIRST START (about 5 minutes)
        Here is my bridge URL: <paste>
        Task: <what you want done on my PC>
 
-5. Keep the window open while the AI works. Press Q to stop.
+5. Using WorkBuddy AI on this same PC? Copy the "Local URL (WorkBuddy)" line
+   from the green box into %USERPROFILE%\.workbuddy-ai\mcp.json, then click
+   Trust in WorkBuddy's Custom Connectors. Add -LocalOnly to Start-MCP.ps1 if
+   you do not need a Cloudflare tunnel. Guide: docs/workbuddy.md
+
+6. Keep the window open while the AI works. Press Q to stop.
 
 
 SAFETY

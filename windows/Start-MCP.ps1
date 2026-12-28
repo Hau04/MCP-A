@@ -31,6 +31,8 @@
 
     add -KeepLink (or KEEP_LINK=1 in the .bat files) to keep the SAME link every start; the link
       is saved encrypted for this Windows user (link-secret.dat). -NewLink makes a fresh one.
+    add -LocalOnly (or MCPA_LOCAL_ONLY=1) to skip Cloudflare and listen on 127.0.0.1 only
+      (ideal for local MCP clients such as WorkBuddy AI on the same PC).
 
   Without -KeepLink every run creates a NEW random secret (and, without a tunnel token, a NEW
   tunnel URL). Restart-MCP.ps1 restarts a running bridge and keeps its link.
@@ -55,7 +57,8 @@ param(
     [string]$ExtraServers,
     [switch]$NoExtras,
     [switch]$KeepLink,
-    [switch]$NewLink
+    [switch]$NewLink,
+    [switch]$LocalOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -118,11 +121,12 @@ foreach ($v in 'MCPA_TUNNEL_TOKEN', 'TUNNEL_TOKEN') { Remove-Item "Env:$v" -Erro
 # Link options. MCPA_REUSE_SECRET is set only by Restart-MCP.ps1 for one restart. Both are removed
 # here so no MCP server inherits them (and the idle metadata cache sees the same environment).
 if (-not $KeepLink -and $env:MCPA_KEEP_LINK -match '^\s*(1|true|yes|on)\s*$') { $KeepLink = $true }
+if (-not $LocalOnly -and $env:MCPA_LOCAL_ONLY -match '^\s*(1|true|yes|on)\s*$') { $LocalOnly = $true }
 $ReuseSecret = if ($env:MCPA_REUSE_SECRET) { $env:MCPA_REUSE_SECRET.Trim() } else { '' }
-foreach ($v in 'MCPA_KEEP_LINK', 'KEEP_LINK', 'MCPA_REUSE_SECRET') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+foreach ($v in 'MCPA_KEEP_LINK', 'KEEP_LINK', 'MCPA_REUSE_SECRET', 'MCPA_LOCAL_ONLY', 'LOCAL_ONLY') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
 $TunnelToken = if ($TunnelToken) { $TunnelToken.Trim().Trim('"').Trim() } else { '' }
 $TunnelHostname = if ($TunnelHostname) { ($TunnelHostname.Trim().Trim('"').Trim().ToLower() -replace '^https?://', '') -replace '/.*$', '' } else { '' }
-$OwnTunnel = [bool]$TunnelToken
+$OwnTunnel = (-not $LocalOnly) -and [bool]$TunnelToken
 $DataDir = if ($DataDir) { $DataDir.Trim().Trim('"').Trim() } else { '' }
 if ($DataDir) {
     if (-not [IO.Path]::IsPathRooted($DataDir)) { $DataDir = Join-Path $PSScriptRoot $DataDir }
@@ -280,29 +284,34 @@ if (-not (Test-Path $NpmCmd)) { $NpmCmd = (Get-Command npm.cmd -ErrorAction Sile
 if (-not $NpmCmd) { Fail 'npm was not found next to node.exe.' }
 
 # ---------------- cloudflared ----------------
-Step 'Checking cloudflared (secure tunnel)'
-function Find-Cloudflared {
-    $c = Get-Command cloudflared -ErrorAction SilentlyContinue
-    if ($c) { return $c.Source }
-    foreach ($p in @("${env:ProgramFiles(x86)}\cloudflared\cloudflared.exe", "$env:ProgramFiles\cloudflared\cloudflared.exe", (Join-Path $Home2 'cloudflared.exe'))) {
-        if ($p -and (Test-Path $p)) { return $p }
+$Cloudflared = $null
+if (-not $LocalOnly) {
+    Step 'Checking cloudflared (secure tunnel)'
+    function Find-Cloudflared {
+        $c = Get-Command cloudflared -ErrorAction SilentlyContinue
+        if ($c) { return $c.Source }
+        foreach ($p in @("${env:ProgramFiles(x86)}\cloudflared\cloudflared.exe", "$env:ProgramFiles\cloudflared\cloudflared.exe", (Join-Path $Home2 'cloudflared.exe'))) {
+            if ($p -and (Test-Path $p)) { return $p }
+        }
+        return $null
     }
-    return $null
-}
-$Cloudflared = Find-Cloudflared
-if (-not $Cloudflared) {
-    if (Has-Winget) {
-        Winget-Install 'Cloudflare.cloudflared' 'cloudflared'
-        $Cloudflared = Find-Cloudflared
-    }
+    $Cloudflared = Find-Cloudflared
     if (-not $Cloudflared) {
-        Say 'Downloading cloudflared.exe directly from GitHub...' 'Yellow'
-        $dest = Join-Path $Home2 'cloudflared.exe'
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $dest
-        $Cloudflared = $dest
+        if (Has-Winget) {
+            Winget-Install 'Cloudflare.cloudflared' 'cloudflared'
+            $Cloudflared = Find-Cloudflared
+        }
+        if (-not $Cloudflared) {
+            Say 'Downloading cloudflared.exe directly from GitHub...' 'Yellow'
+            $dest = Join-Path $Home2 'cloudflared.exe'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $dest
+            $Cloudflared = $dest
+        }
     }
+    Say "Using $Cloudflared"
+} else {
+    Say 'LocalOnly mode: skipping Cloudflare tunnel (127.0.0.1 only).' 'Yellow'
 }
-Say "Using $Cloudflared"
 
 # ---------------- Node packages ----------------
 Step 'Checking MCP packages'
@@ -676,8 +685,12 @@ try {
     }
     Say 'Proxy is running.' 'Green'
 
+    $LocalUrl = "http://127.0.0.1:$Port$McpPath"
+
     # ---------------- start tunnel ----------------
-    if ($OwnTunnel) {
+    if ($LocalOnly) {
+        $PublicBase = $null
+    } elseif ($OwnTunnel) {
         Step 'Connecting your own Cloudflare tunnel'
         $env:TUNNEL_TOKEN = $TunnelToken
         try {
@@ -769,29 +782,45 @@ try {
         }
     }
 
-    # wait until the public URL actually answers (DNS can take a few seconds)
-    $live = $false
-    for ($i = 0; $i -lt 30; $i++) {
-        try {
-            $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri "$PublicBase/healthz"
-            if ($r.StatusCode -eq 200) { $live = $true; break }
-        } catch {}
-        Start-Sleep -Seconds 2
+    if ($LocalOnly) {
+        $FullUrl = $LocalUrl
+        $live = $true
+        try { Set-Clipboard -Value $LocalUrl } catch {}
+        Write-Host ''
+        Write-Host '============================================================' -ForegroundColor Green
+        Write-Host '  READY (LOCAL ONLY). Use this URL in WorkBuddy / local MCP:' -ForegroundColor Green
+        Write-Host ''
+        Write-Host "  $LocalUrl" -ForegroundColor White -BackgroundColor DarkGreen
+        Write-Host ''
+        Write-Host '  (already copied to your clipboard)' -ForegroundColor Green
+        Write-Host '  WorkBuddy config: %USERPROFILE%\.workbuddy-ai\mcp.json' -ForegroundColor Gray
+        Write-Host '============================================================' -ForegroundColor Green
+    } else {
+        # wait until the public URL actually answers (DNS can take a few seconds)
+        $live = $false
+        for ($i = 0; $i -lt 30; $i++) {
+            try {
+                $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri "$PublicBase/healthz"
+                if ($r.StatusCode -eq 200) { $live = $true; break }
+            } catch {}
+            Start-Sleep -Seconds 2
+        }
+
+        $FullUrl = "$PublicBase$McpPath"
+        try { Set-Clipboard -Value $FullUrl } catch {}
+
+        Write-Host ''
+        Write-Host '============================================================' -ForegroundColor Green
+        Write-Host '  CONNECTED. Paste this URL into Arena chat (or remote MCP):' -ForegroundColor Green
+        Write-Host ''
+        Write-Host "  $FullUrl" -ForegroundColor White -BackgroundColor DarkGreen
+        Write-Host ''
+        Write-Host '  (already copied to your clipboard)' -ForegroundColor Green
+        Write-Host "  Local URL (WorkBuddy): $LocalUrl" -ForegroundColor Gray
+        if (-not $live -and $OwnTunnel) { Write-Host '  Note: the link does not answer yet. Check in Cloudflare that your domain is Active and that the public hostname created its DNS record.' -ForegroundColor Yellow }
+        elseif (-not $live) { Write-Host '  Note: the URL may need ~30 more seconds before it works.' -ForegroundColor Yellow }
+        Write-Host '============================================================' -ForegroundColor Green
     }
-
-    $FullUrl = "$PublicBase$McpPath"
-    try { Set-Clipboard -Value $FullUrl } catch {}
-
-    Write-Host ''
-    Write-Host '============================================================' -ForegroundColor Green
-    Write-Host '  CONNECTED. Paste this URL into the Arena chat:' -ForegroundColor Green
-    Write-Host ''
-    Write-Host "  $FullUrl" -ForegroundColor White -BackgroundColor DarkGreen
-    Write-Host ''
-    Write-Host '  (already copied to your clipboard)' -ForegroundColor Green
-    if (-not $live -and $OwnTunnel) { Write-Host '  Note: the link does not answer yet. Check in Cloudflare that your domain is Active and that the public hostname created its DNS record.' -ForegroundColor Yellow }
-    elseif (-not $live) { Write-Host '  Note: the URL may need ~30 more seconds before it works.' -ForegroundColor Yellow }
-    Write-Host '============================================================' -ForegroundColor Green
     Write-Host ''
     Write-Host '  Keep this window open while the agent works.' -ForegroundColor Gray
     Write-Host '  Press Q to stop and cut access.' -ForegroundColor Yellow
@@ -803,7 +832,7 @@ try {
     try { [Console]::TreatControlCAsInput = $true } catch { $canReadKey = $false }
     while ($true) {
         if ($proxy.HasExited)  { Say 'The proxy stopped unexpectedly. Log:' 'Red'; Tail $proxyOut; Tail $proxyErr; break }
-        if ($tunnel.HasExited) { Say 'The tunnel stopped unexpectedly. Log:' 'Red'; Tail $cfErr; break }
+        if ($tunnel -and $tunnel.HasExited) { Say 'The tunnel stopped unexpectedly. Log:' 'Red'; Tail $cfErr; break }
         if ($canReadKey) {
             $hit = $false
             try { $hit = [Console]::KeyAvailable } catch { $canReadKey = $false }
