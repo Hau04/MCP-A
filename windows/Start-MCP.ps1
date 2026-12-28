@@ -121,9 +121,10 @@ foreach ($v in 'MCPA_TUNNEL_TOKEN', 'TUNNEL_TOKEN') { Remove-Item "Env:$v" -Erro
 # Link options. MCPA_REUSE_SECRET is set only by Restart-MCP.ps1 for one restart. Both are removed
 # here so no MCP server inherits them (and the idle metadata cache sees the same environment).
 if (-not $KeepLink -and $env:MCPA_KEEP_LINK -match '^\s*(1|true|yes|on)\s*$') { $KeepLink = $true }
-if (-not $LocalOnly -and $env:MCPA_LOCAL_ONLY -match '^\s*(1|true|yes|on)\s*$') { $LocalOnly = $true }
 $ReuseSecret = if ($env:MCPA_REUSE_SECRET) { $env:MCPA_REUSE_SECRET.Trim() } else { '' }
-foreach ($v in 'MCPA_KEEP_LINK', 'KEEP_LINK', 'MCPA_REUSE_SECRET', 'MCPA_LOCAL_ONLY', 'LOCAL_ONLY') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+foreach ($v in 'MCPA_KEEP_LINK', 'KEEP_LINK', 'MCPA_REUSE_SECRET') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+if (-not $LocalOnly -and $env:MCPA_LOCAL_ONLY -match '^\s*(1|true|yes|on)\s*$') { $LocalOnly = $true }
+foreach ($v in 'MCPA_LOCAL_ONLY', 'LOCAL_ONLY') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
 $TunnelToken = if ($TunnelToken) { $TunnelToken.Trim().Trim('"').Trim() } else { '' }
 $TunnelHostname = if ($TunnelHostname) { ($TunnelHostname.Trim().Trim('"').Trim().ToLower() -replace '^https?://', '') -replace '/.*$', '' } else { '' }
 $OwnTunnel = (-not $LocalOnly) -and [bool]$TunnelToken
