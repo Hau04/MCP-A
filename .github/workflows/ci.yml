@@ -34,6 +34,8 @@ jobs:
         with:
           node-version: "22"
       - run: node --test tests/test_idle_bridge.js
+      - name: Extras catalog is consistent (seeds, pinned checksums, gemini-mcp syntax)
+        run: node tests/check_extras_catalog.js
       - name: Launcher configuration tests (PowerShell 5.1)
         if: runner.os == 'Windows'
         shell: powershell
@@ -69,7 +71,7 @@ jobs:
         run: |
           Expand-Archive MCP-A-Windows.zip -DestinationPath out
           $d = 'out\MCP-A-Windows'
-          foreach ($f in 'START-MCP-FULL.bat','START-MCP-FILES.bat','Start-MCP.ps1','Restart-MCP.ps1','mcp-idle-bridge.js','README - START HERE.txt','LICENSE.txt','runtime\package.json','runtime\package-lock.json','runtime-chrome\package.json','runtime-chrome\package-lock.json') {
+          foreach ($f in 'START-MCP-FULL.bat','START-MCP-FILES.bat','Start-MCP.ps1','Restart-MCP.ps1','mcp-idle-bridge.js','README - START HERE.txt','LICENSE.txt','runtime\package.json','runtime\package-lock.json','runtime-chrome\package.json','runtime-chrome\package-lock.json','extras\catalog.json','extras\seeds\powerpoint.json','extras\seeds\excel.json','extras\seeds\gemini.json') {
             if (-not (Test-Path (Join-Path $d $f))) { Write-Error "missing $f"; exit 1 }
           }
           $errors = $null
@@ -101,7 +103,7 @@ jobs:
       - name: Parse Windows scripts (Windows PowerShell 5.1)
         shell: powershell
         run: |
-          foreach ($f in Get-ChildItem windows\*.ps1, tests\*.ps1) {
+          foreach ($f in Get-ChildItem windows\*.ps1, tests\*.ps1, scripts\*.ps1) {
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors)
             if ($errors) { $errors | ForEach-Object { Write-Error ($f.Name + ': ' + $_.ToString()) }; exit 1 }

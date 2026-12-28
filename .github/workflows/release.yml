@@ -16,6 +16,8 @@ permissions:
 
 jobs:
   windows-zip:
+    # extras-* releases only hold the on-demand MCP packages (scripts/build-extras.ps1)
+    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'extras-') }}
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}

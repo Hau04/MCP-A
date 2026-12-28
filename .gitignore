@@ -26,3 +26,6 @@ desktop.ini
 .vscode/
 .idea/
 dist/
+
+# MCP-A extras: local settings with API keys
+extras/**/config.json

@@ -22,6 +22,8 @@
     add -NoChrome to leave out Chrome control
     add -IdleSeconds 120 to set the idle shutdown delay (0 = always resident)
     add -ExtraServers "C:\path\servers.json" for additional FULL-mode servers
+    add -NoExtras to leave out the on-demand extras (PowerPoint, Excel, Gemini - FULL mode; each is
+      downloaded from the MCP-A GitHub release only when the agent first uses it; see docs\extras.md)
     add -NoEdge to leave out Edge control
     add -EdgeCdp http://localhost:9222 to drive an Edge you started with --remote-debugging-port=9222
     add -TunnelToken <token> (or TUNNEL_TOKEN in the .bat files) to use YOUR Cloudflare domain instead
@@ -51,6 +53,7 @@ param(
     [ValidateRange(0, 86400)]
     [int]$IdleSeconds = 120,
     [string]$ExtraServers,
+    [switch]$NoExtras,
     [switch]$KeepLink,
     [switch]$NewLink
 )
@@ -559,6 +562,27 @@ if ($ExtraServers) {
         }
     }
 }
+# On-demand extras (windows\extras\catalog.json): listed from shipped metadata, downloaded
+# (pinned SHA-256) into the folder the user chose only when the agent first calls one of their tools.
+# A server of the same name from -ExtraServers (your own local install) always wins.
+$ExtrasCatalog = Join-Path $PSScriptRoot 'extras\catalog.json'
+$ExtrasConfig = Join-Path $Home2 'extras.json'
+$extraEntries = @()
+if ($Mode -eq 'Full' -and -not $NoExtras -and (Test-Path -LiteralPath $ExtrasCatalog)) {
+    if ($IdleSeconds -le 0) {
+        Say 'On-demand extras are off because -IdleSeconds is 0.' 'DarkGray'
+    } else {
+        $catalog = Get-Content -LiteralPath $ExtrasCatalog -Raw | ConvertFrom-Json
+        foreach ($entry in $catalog.servers.PSObject.Properties) {
+            if ($entry.Name -notmatch '^[a-zA-Z0-9_-]+$') { continue }
+            if ($servers.Contains($entry.Name)) {
+                Say "Extra '$($entry.Name)': using your own definition from -ExtraServers." 'DarkGray'
+                continue
+            }
+            $extraEntries += $entry.Name
+        }
+    }
+}
 if ($IdleSeconds -gt 0) {
     $IdleBridge = Join-Path $PSScriptRoot 'mcp-idle-bridge.js'
     if (-not (Test-Path -LiteralPath $IdleBridge)) { Fail "Missing idle adapter: $IdleBridge" }
@@ -573,6 +597,18 @@ if ($IdleSeconds -gt 0) {
         $server['args'] = @($IdleBridge, '--idle', "$IdleSeconds", '--cache',
             (Join-Path $CacheDir "$name.json"), '--', $target) + $targetArgs
         Say "On-demand server: $name (stops after ${IdleSeconds}s idle)" 'DarkGray'
+    }
+    foreach ($name in $extraEntries) {
+        $bridgeArgs = @($IdleBridge, '--idle', "$IdleSeconds", '--cache', (Join-Path $CacheDir "$name.json"),
+            '--extra', $name, '--catalog', $ExtrasCatalog, '--extras-config', $ExtrasConfig)
+        $seedFile = Join-Path $PSScriptRoot "extras\seeds\$name.json"
+        if (Test-Path -LiteralPath $seedFile) { $bridgeArgs += @('--seed', $seedFile) }
+        $servers[$name] = [ordered]@{ command = $NodeExe; args = $bridgeArgs }
+    }
+    if ($extraEntries.Count) {
+        $where = 'not chosen yet (the agent asks you first)'
+        try { $d = (Get-Content -LiteralPath $ExtrasConfig -Raw | ConvertFrom-Json).installDir; if ($d) { $where = $d } } catch {}
+        Say "On-demand extras: $($extraEntries -join ', ') - downloaded on first use into: $where" 'DarkGray'
     }
 }
 $config = [ordered]@{ mcpServers = $servers }

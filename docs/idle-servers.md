@@ -41,6 +41,9 @@ is claimed without measuring on the target machine.
 
 ## Other external tools
 
+PowerPoint, Excel and Gemini come ready-made as on-demand extras: they are downloaded on first use. See `docs/extras.md`.
+Use the file below for anything else.
+
 Use `-ExtraServers C:\path\extra-servers.json` in FULL mode. Example:
 
 ```json

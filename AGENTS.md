@@ -54,6 +54,7 @@ All commands below are run from `~/MCP-A`. `mcpa` means `python3 agent/mcpa.py`.
 | | **Pushing** to a remote (`git push`, force-push, publishing packages, releases) |
 | | **Sending data out** of the machine (uploads, POSTs, e-mail, copying files to other hosts) |
 | | **Using the user's Chrome** — once per bridge session, before the first browser tool (see *Chrome* below) |
+| | **Where on-demand extras are stored** — ask once, before the first download (see *On-demand extras* below) |
 | | Stopping programs you did not start (unsaved work could be lost) |
 | | **Restarting the bridge** (`mcpa restart`) |
 
@@ -133,6 +134,20 @@ $M tools -v | grep -A2 chrome-devtools                     # all browser tools a
 * Don't open password managers, saved cards, cookies or accounts the task doesn't need. Close only tabs you opened.
 * Browser file tools (screenshots to a path, `upload_file`) are limited to the PC's temp folder. In FILES mode `file://` pages are blocked.
 
+### On-demand extras (Windows FULL bridges): PowerPoint, Excel, Gemini
+FULL-mode Windows bridges list the `powerpoint.*`, `excel.*` and `gemini.*` tools even when they are not installed yet. The first real call downloads that package from the MCP-A GitHub release, checks its pinned SHA-256 and runs it. Details: `docs/extras.md`.
+
+**Storage folder: ask the user, never choose it yourself.** If a call answers *"not installed … no storage folder"*, ask in one line, for example: “PowerPoint tools need a one-time download (~33 MB). Which folder should MCP-A keep downloaded MCP packages in? For example `D:\MCP-A extras`.” Suggest a folder on a non-system drive if the PC has one. Do not suggest system folders (`C:\Windows`, `Program Files`) or OneDrive-synced folders. After the answer:
+```bash
+printf '%s' '{"installDir": "D:\\MCP-A extras"}' | $M write '<the extras.json path quoted in the tool message>'
+```
+Then call the tool again. The folder is reused for every extra. Ask again only if the user wants to change it.
+* *"being downloaded … call again in about a minute"* → wait about 60 s, then repeat the same call. Don't loop faster, and don't start the download a second way.
+* *"checksum mismatch"* or *"download failed"* → tell the user. Never install the package by hand from elsewhere.
+* **Gemini** also needs the address and an API key of the user's gemini-web2api server. When the tool says *"not configured"*, ask the user, then write `{"apiBase": "...", "apiKey": "..."}` to the `config.json` path given in the message. Never echo the key in chat, logs or command lines you print. It is used on the next call.
+* If the user's `-ExtraServers` file defines a server with the same name, that local install is used instead. If the user has limited an extra (for example “only when I say *use gemini mcp*”), follow that.
+* PowerPoint and Excel drive the user's real Office apps. Save before risky edits, don't close the user's documents, and keep Excel macros disabled unless the user agrees.
+
 ## 5. Platform notes
 
 **Windows (PowerShell 5.1, not admin)**
@@ -191,3 +206,6 @@ or that the user's attached browsers will close. Desktop Commander, Filesystem,
 the proxy and tunnel remain resident. Other FULL-mode stdio servers can opt in
 with `mcpaIdleSafe: true` in `-ExtraServers`; never opt in stateful servers with
 jobs, subscriptions or asynchronous tasks. See `docs/idle-servers.md`.
+On-demand extras (`windows/extras/catalog.json` + `seeds/`, packages built by
+`scripts/build-extras.ps1`, published as `extras-vN` releases that are never "latest") use the same
+adapter with `--extra/--catalog/--extras-config/--seed`. See `docs/extras.md`.
