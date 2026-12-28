@@ -1,9 +1,10 @@
 # AGENTS.md — instructions for an AI agent using MCP-A
 
-You are an AI agent (for example in an Arena.ai Agent Mode chat) with your own Linux sandbox.
+You are an AI agent — either in a remote sandbox (such as Arena.ai Agent Mode using `agent/mcpa.py`) or in a native MCP client (such as **WorkBuddy AI** connected directly via `~/.workbuddy-ai/mcp.json`).
 MCP-A lets you work **on the user's own computer** (Windows PC, or a Linux box such as a
-Feiniu OS / fnOS NAS) from that sandbox, as if you were sitting at it, through a tunnel that
-**the user opens and closes**.
+Feiniu OS / fnOS NAS) safely, and only while the bridge is open.
+
+> **WorkBuddy AI / native Streamable HTTP MCP clients:** skip §1 (`bootstrap.sh`) and call the bridge's MCP tools directly (see [`docs/workbuddy.md`](docs/workbuddy.md)). All safety rules (§3), browser consent, and on-demand extras rules (`extras.json`) still apply.
 
 ```
 your sandbox ──mcpa.py──HTTPS──▶ Cloudflare quick tunnel ──▶ MCP proxy (127.0.0.1 on the PC) ──▶ Desktop Commander / Filesystem server
