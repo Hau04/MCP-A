@@ -7,6 +7,7 @@
 #     START-MCP-FULL.bat  START-MCP-FILES.bat  Start-MCP.ps1  Restart-MCP.ps1
 #     runtime/package.json  runtime/package-lock.json
 #     runtime-chrome/package.json  runtime-chrome/package-lock.json   (Chrome control, Windows only)
+#     extras/catalog.json  extras/seeds/*.json   (on-demand PowerPoint/Excel/Gemini: what to download + tool lists)
 #     README - START HERE.txt  LICENSE.txt  VERSION.txt
 # Used by .github/workflows/release.yml; works the same locally.
 set -euo pipefail
@@ -34,6 +35,9 @@ crlf LICENSE                     "$D/LICENSE.txt"
 cp runtime/package.json runtime/package-lock.json "$D/runtime/"
 cp windows/runtime-chrome/package.json windows/runtime-chrome/package-lock.json "$D/runtime-chrome/"
 cp windows/runtime-edge/package.json windows/runtime-edge/package-lock.json "$D/runtime-edge/"
+mkdir -p "$D/extras/seeds"
+cp windows/extras/catalog.json "$D/extras/"
+cp windows/extras/seeds/*.json "$D/extras/seeds/"
 printf 'MCP-A for Windows %s\r\nhttps://github.com/Hau04/MCP-A\r\n' "$VERSION" > "$D/VERSION.txt"
 
 # sanity: Windows PowerShell 5.1 needs ASCII scripts

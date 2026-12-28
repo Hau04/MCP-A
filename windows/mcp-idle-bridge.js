@@ -4,29 +4,65 @@
  * First discovery warms the metadata cache; later discovery need not spawn.
  * Outdated metadata is still served while the server sleeps (so startup never
  * launches it) and is refreshed the next time a real call starts the server.
+ * Optional on-demand install (--extra NAME --catalog FILE --extras-config FILE):
+ * the server package is downloaded from the catalog URL, checked against its
+ * pinned SHA-256 and unpacked only when a real call needs it. --seed FILE holds
+ * shipped metadata (initialize/tools/list...) so discovery never downloads.
  */
 'use strict';
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
+const path = require('node:path');
+const http = require('node:http');
+const https = require('node:https');
+const { fileURLToPath } = require('node:url');
 
 const argv = process.argv.slice(2), sep = argv.indexOf('--');
-let idle = 120, cachePath;
+let idle = 120, cachePath, seedPath, extraName, catalogPath, extrasConfig;
 function fatal(text) { console.error('idle-bridge: ' + text); process.exit(2); }
-if (sep < 0 || !argv[sep + 1]) fatal('expected [--idle seconds] [--cache path] -- executable args');
-for (let i = 0; i < sep; i++) {
+// Windows PowerShell 5.1 writes UTF-8 with a BOM (Set-Content -Encoding UTF8); JSON.parse rejects it.
+const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+const optionEnd = sep < 0 ? argv.length : sep;
+for (let i = 0; i < optionEnd; i++) {
   if (argv[i] === '--idle') idle = Number(argv[++i]);
   else if (argv[i] === '--cache') cachePath = argv[++i];
+  else if (argv[i] === '--seed') seedPath = argv[++i];
+  else if (argv[i] === '--extra') extraName = argv[++i];
+  else if (argv[i] === '--catalog') catalogPath = argv[++i];
+  else if (argv[i] === '--extras-config') extrasConfig = argv[++i];
   else fatal('unknown option');
 }
+if (!extraName && (sep < 0 || !argv[sep + 1])) {
+  fatal('expected [--idle seconds] [--cache path] [--seed path] -- executable args, or --extra name --catalog path');
+}
 if (!Number.isFinite(idle) || idle < 1) fatal('idle must be at least one second');
-const command = argv[sep + 1], args = argv.slice(sep + 2);
+const command = extraName ? null : argv[sep + 1], args = extraName ? [] : argv.slice(sep + 2);
+// On-demand package (catalog entry): resolved to a real command only when a call needs it.
+let extra = null;
+if (extraName) {
+  if (!catalogPath) fatal('--extra needs --catalog');
+  let catalog;
+  try { catalog = readJson(catalogPath); } catch (e) { fatal('catalog unreadable: ' + e.message); }
+  const entry = catalog.servers && catalog.servers[extraName];
+  if (!entry || !entry.folder || !entry.detect || !entry.command || !/^[a-f0-9]{64}$/i.test(entry.sha256 || '')) {
+    fatal('catalog has no valid entry for ' + extraName);
+  }
+  if (!/^[A-Za-z0-9._-]+$/.test(entry.folder)) fatal('invalid folder name in catalog: ' + entry.folder);
+  const url = entry.url || new URL(entry.asset, catalog.baseUrl).href;
+  extra = { name: extraName, entry, url };
+}
+let seed = {};
+if (seedPath) {
+  try { seed = readJson(seedPath) || {}; } catch { seed = {}; }
+}
 // Invalidate metadata on configuration, environment, or executable/entrypoint changes.
-const stamps = [command, ...args.filter(p => /\.(?:c?js|mjs)$/i.test(p))].map(p => {
+const stamps = extra ? [] : [command, ...args.filter(p => /\.(?:c?js|mjs)$/i.test(p))].map(p => {
   try { const s = fs.statSync(p); return [p, s.size, s.mtimeMs]; } catch { return [p]; }
 });
-const fingerprint = crypto.createHash('sha256').update(JSON.stringify([command, args, stamps, process.env])).digest('hex');
+const fingerprint = crypto.createHash('sha256')
+  .update(JSON.stringify([command, args, stamps, extra && extra.entry, process.env])).digest('hex');
 // entries: verified for this fingerprint. stale: from an older fingerprint (or
 // invalidated by list_changed) - served only while no server runs, then refreshed.
 let cache = { fingerprint, entries: {}, stale: {} };
@@ -59,7 +95,7 @@ const capabilityOf = { 'tools/list': 'tools', 'resources/list': 'resources',
 function knownInitResult() {
   if (generation?.initResult) return generation.initResult;
   const key = keyFor({ method: 'initialize', params: initParams });
-  return cache.entries[key] || cache.stale[key];
+  return cache.entries[key] || cache.stale[key] || seed.initialize;
 }
 function write(g, msg) {
   if (!g.proc.stdin.destroyed) g.proc.stdin.write(JSON.stringify(msg) + '\n');
@@ -125,15 +161,158 @@ function childMessage(g, line) {
     send(msg);
   }
 }
+// ---------------- on-demand install (catalog extras) ----------------
+class UserFacing extends Error {}
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+function installDir() {
+  try {
+    const saved = readJson(extrasConfig);
+    if (saved && typeof saved.installDir === 'string' && saved.installDir.trim()) return saved.installDir.trim();
+  } catch { /* not set yet */ }
+  return (process.env.MCPA_EXTRAS_DIR || '').trim();
+}
+function extraFolder() {
+  const dir = installDir();
+  return dir ? path.join(dir, extra.entry.folder) : null;
+}
+function extraInstalled() {
+  const folder = extraFolder();
+  return !!folder && fs.existsSync(path.join(folder, extra.entry.detect));
+}
+const mb = n => (n / 1048576).toFixed(1) + ' MB';
+let install = null;   // { promise, received, total }
+function fetchTo(url, file, state, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const hash = crypto.createHash('sha256');
+    const finishStream = (input) => {
+      const out = fs.createWriteStream(file);
+      input.on('data', chunk => { hash.update(chunk); state.received += chunk.length; });
+      input.on('error', reject);
+      out.on('error', reject);
+      out.on('finish', () => resolve(hash.digest('hex')));
+      input.pipe(out);
+    };
+    if (u.protocol === 'file:') { finishStream(fs.createReadStream(fileURLToPath(u))); return; }
+    const lib = u.protocol === 'https:' ? https : u.protocol === 'http:' ? http : null;
+    if (!lib) { reject(new Error('unsupported download URL: ' + u.protocol)); return; }
+    const req = lib.get(u, { headers: { 'User-Agent': 'MCP-A-idle-bridge' } }, res => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+        res.resume();
+        if (redirects >= 8) { reject(new Error('too many redirects')); return; }
+        const next = new URL(res.headers.location, u);
+        if (u.protocol === 'https:' && next.protocol !== 'https:') { reject(new Error('redirect away from HTTPS refused')); return; }
+        fetchTo(next.href, file, state, redirects + 1).then(resolve, reject);
+        return;
+      }
+      if (res.statusCode !== 200) { res.resume(); reject(new Error('HTTP ' + res.statusCode + ' for ' + u.href)); return; }
+      const length = Number(res.headers['content-length']);
+      if (length > 0) state.total = length;
+      finishStream(res);
+    });
+    req.setTimeout(60000, () => req.destroy(new Error('download stalled (no data for 60 s)')));
+    req.on('error', reject);
+  });
+}
+function unzip(zip, dest) {
+  return new Promise((resolve, reject) => {
+    const win = process.platform === 'win32';
+    const tool = win ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'unzip';
+    const toolArgs = win ? ['-xf', zip, '-C', dest] : ['-q', '-o', zip, '-d', dest];
+    const p = spawn(tool, toolArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    p.stderr.on('data', d => { err += d; });
+    p.once('error', e => reject(new Error('cannot unpack (' + tool + '): ' + e.code)));
+    p.once('exit', code => code === 0 ? resolve() : reject(new Error('unpack failed (' + code + '): ' + err.slice(0, 300))));
+  });
+}
+async function runInstall(dir, folder, state) {
+  const { entry } = extra;
+  fs.mkdirSync(dir, { recursive: true });
+  const zip = path.join(dir, '.' + entry.folder + '.download.zip');
+  const stage = path.join(dir, '.' + entry.folder + '.unpack');
+  try {
+    console.error('idle-bridge: downloading ' + extra.name + ' from ' + extra.url);
+    const digest = await fetchTo(extra.url, zip, state);
+    if (digest.toLowerCase() !== entry.sha256.toLowerCase()) {
+      throw new Error('checksum mismatch (expected ' + entry.sha256.slice(0, 12) + '..., got ' + digest.slice(0, 12) + '...) - file was not installed');
+    }
+    fs.rmSync(stage, { recursive: true, force: true });
+    fs.mkdirSync(stage, { recursive: true });
+    await unzip(zip, stage);
+    if (!fs.existsSync(path.join(stage, entry.detect))) throw new Error('package does not contain ' + entry.detect);
+    fs.writeFileSync(path.join(stage, '.mcpa-extra.json'), JSON.stringify({
+      name: extra.name, version: entry.version, sha256: entry.sha256, url: extra.url,
+      installedAt: new Date().toISOString() }, null, 2));
+    if (fs.existsSync(folder)) fs.cpSync(stage, folder, { recursive: true, force: true });
+    else fs.renameSync(stage, folder);
+    console.error('idle-bridge: installed ' + extra.name + ' into ' + folder);
+  } finally {
+    fs.rmSync(zip, { force: true });
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+}
+async function prepareExtra() {
+  const { entry, name } = extra;
+  const dir = installDir();
+  if (!dir) {
+    throw new UserFacing(
+      'MCP-A: the "' + name + '" tools (' + (entry.title || name) + ') are not installed on this PC yet, ' +
+      'and no storage folder for downloaded MCP packages is set.\n' +
+      'AI agent: ask the user which folder MCP-A should store downloaded MCP packages in ' +
+      '(suggest a folder on a non-system drive if the PC has one, e.g. D:\\MCP-A extras). ' +
+      'Do not pick one yourself. Then save it as JSON {"installDir": "<folder>"} in the file ' +
+      extrasConfig + ' and call this tool again. About ' + mb(entry.size || 0) + ' will be downloaded from ' + extra.url + '.');
+  }
+  if (!path.isAbsolute(dir)) throw new UserFacing('MCP-A: installDir must be an absolute path (got "' + dir + '"); fix ' + extrasConfig + '.');
+  const folder = path.join(dir, entry.folder);
+  if (!fs.existsSync(path.join(folder, entry.detect))) {
+    if (!install) {
+      const state = { received: 0, total: entry.size || 0 };
+      install = { state, error: null, done: false };
+      install.promise = runInstall(dir, folder, state).then(
+        () => { install.done = true; },
+        e => { install.error = e; });
+    }
+    const current = install;
+    const budget = (Number(process.env.MCPA_EXTRAS_WAIT_SECONDS) || 45) * 1000;
+    await Promise.race([current.promise, delay(budget)]);
+    if (current.error) {
+      install = null;   // the next call tries again
+      throw new UserFacing('MCP-A: downloading the "' + name + '" package failed: ' + current.error.message +
+        '\nCall the tool again to retry. If it keeps failing, check the internet connection of the PC.');
+    }
+    if (!current.done) {
+      const s = current.state;
+      const pct = s.total ? Math.min(99, Math.floor(s.received * 100 / s.total)) + '%, ' : '';
+      throw new UserFacing('MCP-A: the "' + name + '" tools are being downloaded for first use (' + pct +
+        mb(s.received) + (s.total ? ' of ' + mb(s.total) : '') + ') into ' + folder +
+        '.\nCall this tool again in about a minute - the download continues in the background.');
+    }
+    install = null;
+  }
+  const subst = v => String(v).replace(/\{node\}/g, process.execPath).replace(/\{folder\}/g, folder);
+  let target = subst(entry.command);
+  if (!path.isAbsolute(target)) target = path.join(folder, target);
+  return {
+    command: target,
+    args: (entry.args || []).map(subst),
+    cwd: folder,
+    env: { ...process.env, ...(entry.env || {}) }
+  };
+}
 async function ensure() {
   if (generation?.ready) return generation;
   if (starting) return starting;
   starting = (async () => {
     await stopping;
     if (closing) throw new Error('bridge closing');
-    const proc = spawn(command, args, {
+    const target = extra ? await prepareExtra() : { command, args };
+    if (closing) throw new Error('bridge closing');
+    const proc = spawn(target.command, target.args, {
       stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
-      detached: process.platform !== 'win32'
+      detached: process.platform !== 'win32',
+      ...(target.cwd ? { cwd: target.cwd } : {}), ...(target.env ? { env: target.env } : {})
     });
     const g = { proc, pending: new Map(), reverse: new Map(), ready: false, stopped: false };
     generation = g;
@@ -229,6 +408,21 @@ async function handle(msg) {
   if (cacheable && Object.hasOwn(cache.stale, key) && !generation && !starting) {
     send({ jsonrpc: '2.0', id: msg.id, result: cache.stale[key] }); return;
   }
+  // Shipped metadata: discovery must not start (or download) a server nobody has used yet.
+  // It is kept as outdated metadata, so the first real call re-checks it.
+  const plain = msg.method === 'initialize' || !msg.params || Object.keys(msg.params).length === 0;
+  if (cacheable && plain && Object.hasOwn(seed, msg.method) && !generation && !starting) {
+    cache.stale[key] = seed[msg.method]; persist();
+    send({ jsonrpc: '2.0', id: msg.id, result: seed[msg.method] }); return;
+  }
+  if (cacheable && extra && !generation && !starting && !extraInstalled()) {
+    // Not installed and nothing shipped: answer minimally instead of downloading at startup.
+    const empty = msg.method === 'initialize'
+      ? { protocolVersion: initParams.protocolVersion, capabilities: { tools: {} },
+          serverInfo: { name: extra.name, version: String(extra.entry.version || '0') } }
+      : { [msg.method.split('/')[0] === 'resources' && msg.method.includes('templates') ? 'resourceTemplates' : msg.method.split('/')[0]]: [] };
+    send({ jsonrpc: '2.0', id: msg.id, result: empty }); return;
+  }
   upstreamRequests++;
   clearTimeout(timer);
   try {
@@ -239,7 +433,12 @@ async function handle(msg) {
       cache.entries[key] = response.result; delete cache.stale[key]; persist();
     }
     send({ ...response, id: msg.id });
-  } catch (e) { error(msg.id, e.message); }
+  } catch (e) {
+    // Install problems reach the agent as readable tool output, not as a protocol error.
+    if (e instanceof UserFacing && msg.method === 'tools/call') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: e.message }], isError: true } });
+    } else error(msg.id, e.message);
+  }
   finally { upstreamRequests--; arm(); }
 }
 readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line => {

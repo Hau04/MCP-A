@@ -84,6 +84,21 @@ One-time setup to control your real, logged-in Edge:
   2. Run the .bat with  -EdgeCdp http://localhost:9222  added to the powershell line
      (or just double-click and let it open a fresh Edge for the AI).
 Don't want it? Add  -NoEdge  at the end of the powershell line in the .bat file.
+EXTRA TOOLS: POWERPOINT, EXCEL, GEMINI (FULL mode)
+--------------------------------------------------
+START-MCP-FULL.bat also offers PowerPoint, Excel and Gemini tools. They are NOT
+installed up front. The first time the AI needs one, MCP-A downloads that package
+from the MCP-A GitHub release (checked against a fixed SHA-256 checksum):
+  PowerPoint ~33 MB, Excel ~68 MB (experimental), Gemini a few KB.
+- Before the first download the AI asks you which folder to keep them in
+  (for example D:\MCP-A extras). Your answer is saved in extras.json here.
+- PowerPoint and Excel control YOUR installed Office apps. Gemini needs the address
+  and API key of your own gemini-web2api server (the AI asks you).
+- Remove one: delete its folder (powerpoint-mcp, excel-mcp, gemini-mcp) there.
+- Don't want them at all? Add  -NoExtras  at the end of the powershell line in the .bat file.
+Details: https://github.com/Hau04/MCP-A/blob/main/docs/extras.md
+
+
 UPDATING / REMOVING
 -------------------
 - Update: download the newest MCP-A-Windows.zip from

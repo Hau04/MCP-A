@@ -26,6 +26,24 @@ if ($c.mcpServers.safe.env.TEST -ne 'yes') { throw 'environment lost' }
 if ($c.mcpServers.safe.PSObject.Properties.Name -contains 'mcpaIdleSafe') { throw 'adapter field leaked' }
 if ($c.mcpServers.stateful.args[0] -ne 'jobs.js') { throw 'stateful extra was wrapped' }
 'Config: browsers and opted-in extra wrapped; core/stateful extra resident; environment retained'
+foreach ($name in 'powerpoint','excel','gemini') {
+    $x = $c.mcpServers.$name
+    if (-not $x -or $x.args[0] -notlike '*mcp-idle-bridge.js') { throw "extra not wrapped: $name" }
+    if (($x.args -join ' ') -notlike "*--extra $name --catalog *catalog.json --extras-config *extras.json*--seed *$name.json") { throw "extra args wrong: $name" }
+}
+'Config: on-demand extras listed with catalog, folder setting and shipped metadata'
+[IO.File]::WriteAllText($ExtraServers, '{"mcpServers":{"gemini":{"command":"node.exe","args":["my-gemini.mjs"],"mcpaIdleSafe":true}}}')
+& ([scriptblock]::Create($section))
+$c = Get-Content $ConfigPath -Raw | ConvertFrom-Json
+if (($c.mcpServers.gemini.args -join ' ') -notlike '*-- node.exe my-gemini.mjs') { throw 'own definition did not win over the catalog' }
+if (-not $c.mcpServers.powerpoint) { throw 'other extras lost' }
+$NoExtras = $true
+& ([scriptblock]::Create($section))
+$c = Get-Content $ConfigPath -Raw | ConvertFrom-Json
+if ($c.mcpServers.powerpoint) { throw '-NoExtras ignored' }
+$NoExtras = $false
+[IO.File]::WriteAllText($ExtraServers, '{"mcpServers":{"safe":{"command":"node.exe","args":["tool.js"],"env":{"TEST":"yes"},"mcpaIdleSafe":true},"stateful":{"command":"node.exe","args":["jobs.js"]}}}')
+'Config: your own -ExtraServers entry wins; -NoExtras leaves them out'
 $IdleSeconds = 0
 & ([scriptblock]::Create($section))
 $c = Get-Content $ConfigPath -Raw | ConvertFrom-Json

@@ -1,0 +1,40 @@
+{
+  "comment": "On-demand MCP servers for the Windows launcher. Packages are built by scripts/build-extras.ps1 and published as assets of the extras release below; each is checked against sha256 before it is unpacked. Seeds (tool lists shown before download) live in extras/seeds/.",
+  "baseUrl": "https://github.com/Hau04/MCP-A/releases/download/extras-v1/",
+  "servers": {
+    "powerpoint": {
+      "title": "Microsoft PowerPoint control (ppt-mcp 3.2.0, needs PowerPoint)",
+      "version": "3.2.0",
+      "asset": "mcp-powerpoint-win-x64.zip",
+      "size": 33079510,
+      "sha256": "eeee3439208f8f4251f860bb5f9ff79a9160fa4a7f7cd00dd72afe454e94ce0a",
+      "folder": "powerpoint-mcp",
+      "detect": "python\\python.exe",
+      "command": "python\\python.exe",
+      "args": ["-c", "from src.server import main; main()"]
+    },
+    "excel": {
+      "title": "Microsoft Excel control (sbroenne mcp-server-excel 2.6.13, needs Excel; experimental)",
+      "version": "2.6.13",
+      "asset": "mcp-excel-win-x64.zip",
+      "size": 67726795,
+      "sha256": "809f92e2cbe8e114a123c5beaa8cd454d06aa064f028ee3c953298afeeb2874c",
+      "folder": "excel-mcp",
+      "detect": "mcp-excel.exe",
+      "command": "mcp-excel.exe",
+      "args": [],
+      "env": { "EXCELMCP_TELEMETRY_MODE": "off" }
+    },
+    "gemini": {
+      "title": "Gemini Enterprise chat + Gemini web images via gemini-web2api (needs its address and API key)",
+      "version": "1.1.0",
+      "asset": "mcp-gemini.zip",
+      "size": 5860,
+      "sha256": "49a7c55e2f908f20377d00b93079da18100f777db556dee8ae33a10058a31abc",
+      "folder": "gemini-mcp",
+      "detect": "server.mjs",
+      "command": "{node}",
+      "args": ["{folder}\\server.mjs"]
+    }
+  }
+}

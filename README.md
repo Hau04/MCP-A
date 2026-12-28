@@ -59,6 +59,8 @@ The launchers are in the `windows` folder.
 
 **Edge control (Windows):** the same applies to **your Microsoft Edge** via Microsoft's Playwright MCP (`-browser=msedge`, no extra download). It is on by default — start with `-NoEdge` to disable it, or `-EdgeCdp http://localhost:9222` to drive an Edge you started with `--remote-debugging-port=9222`. The AI still asks you first, once per session.
 
+**PowerPoint, Excel and Gemini tools (Windows, FULL mode):** nothing is installed up front. The first time the AI calls one of these tools, MCP-A downloads just that package from this repo's [`extras-v1` release](https://github.com/Hau04/MCP-A/releases/tag/extras-v1) and checks it against a pinned SHA-256. Before the first download the AI asks you **which folder to store them in**. A copy you installed yourself (via `-ExtraServers`) is used instead. Use `-NoExtras` to turn them off. See [`docs/extras.md`](docs/extras.md).
+
 If Windows SmartScreen warns about the `.bat`, choose *More info → Run anyway* (it only starts `Start-MCP.ps1` next to it — read it if you like). To avoid the warning for a downloaded zip: right-click it → *Properties* → tick *Unblock* before extracting.
 
 Advanced (PowerShell):
@@ -66,6 +68,7 @@ Advanced (PowerShell):
 powershell -ExecutionPolicy Bypass -File windows\Start-MCP.ps1 -Mode Files -Folders "C:\Users\me\Documents","D:\Projects"
 #   -Port 3006   -Update (reinstall packages)   -Yes (skip questions)   -NoChrome (no Chrome control)
 #   -NoEdge (no Edge control)   -EdgeCdp http://localhost:9222 (drive a running Edge)
+#   -NoExtras (no on-demand PowerPoint/Excel/Gemini)   -ExtraServers C:\path\servers.json
 ```
 Everything (packages, logs, settings) is kept **in the same folder as the `.bat` files**: `runtime\`, `logs\` and `mcp-config.json`. To use another folder, open the `.bat` file in Notepad and set `set "DATA_DIR=D:\MCP-A-data"`, or pass `-DataDir`. To remove everything, delete the folder.
 

@@ -150,3 +150,125 @@ test('lists the server never advertised do not wake it (proxy asks resources/lis
   try { await c.request('initialize',init); assert.equal((await c.request('resources/list',{})).error?.code,-32601); }
   finally { await c.close(); }
 });
+
+// ---------------- on-demand extras (catalog download) ----------------
+const crypto = require('node:crypto');
+const { pathToFileURL } = require('node:url');
+function crc32(buf) {
+  let c, crc = 0xffffffff;
+  for (const b of buf) { c = (crc ^ b) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crc = (crc >>> 8) ^ c; }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function storedZip(files) {   // minimal ZIP writer (no compression) - enough for tar.exe / unzip
+  const parts = [], central = []; let offset = 0;
+  for (const [name, data] of Object.entries(files)) {
+    const n = Buffer.from(name), crc = crc32(data);
+    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(n.length, 26);
+    const head = Buffer.alloc(46); head.writeUInt32LE(0x02014b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(20, 6);
+    head.writeUInt32LE(crc, 16); head.writeUInt32LE(data.length, 20); head.writeUInt32LE(data.length, 24);
+    head.writeUInt16LE(n.length, 28); head.writeUInt32LE(offset, 42);
+    parts.push(local, n, data); central.push(head, n); offset += 30 + n.length + data.length;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(central.length / 2, 8); end.writeUInt16LE(central.length / 2, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, cd, end]);
+}
+function extrasSetup(sha) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcpa-extra-'));
+  const zip = storedZip({ 'idle-server.js': fs.readFileSync(fixture), 'README.txt': Buffer.from('fixture') });
+  fs.writeFileSync(path.join(dir, 'pkg.zip'), zip);
+  const events = path.join(dir, 'starts');
+  const catalog = path.join(dir, 'catalog.json');
+  fs.writeFileSync(catalog, JSON.stringify({ baseUrl: pathToFileURL(dir).href + '/', servers: { demo: {
+    title: 'Demo', version: '1', asset: 'pkg.zip', size: zip.length,
+    sha256: sha || crypto.createHash('sha256').update(zip).digest('hex'),
+    folder: 'demo-mcp', detect: 'idle-server.js', command: '{node}', args: ['{folder}/idle-server.js', events] } } }));
+  const seed = path.join(dir, 'seed.json');
+  fs.writeFileSync(seed, JSON.stringify({ initialize: { protocolVersion: '2024-11-05', capabilities: { tools: {} },
+    serverInfo: { name: 'demo', version: '1' } }, 'tools/list': { tools: [{ name: 'test', inputSchema: { type: 'object' } }] } }));
+  const config = path.join(dir, 'extras.json'), install = path.join(dir, 'store');
+  const opts = ['--idle', '1', '--cache', path.join(dir, 'cache.json'), '--seed', seed,
+    '--extra', 'demo', '--catalog', catalog, '--extras-config', config];
+  return { dir, events, config, install, opts };
+}
+test('extras: discovery uses shipped metadata, first call asks for a folder, then downloads and runs', async () => {
+  const s = extrasSetup();
+  let c = client(s.opts, []);
+  try {
+    assert.equal((await c.request('initialize', init)).result.serverInfo.name, 'demo');
+    c.notify('notifications/initialized');
+    assert.equal((await c.request('tools/list')).result.tools[0].name, 'test');
+    assert.ok(!fs.existsSync(s.events), 'discovery must not install or start anything');
+    const ask = await c.request('tools/call', { name: 'test' });
+    assert.equal(ask.result.isError, true);
+    assert.match(ask.result.content[0].text, /ask the user/);
+    assert.match(ask.result.content[0].text, /installDir/);
+    // written the way Windows PowerShell 5.1 does it (UTF-8 with BOM)
+    fs.writeFileSync(s.config, '\uFEFF' + JSON.stringify({ installDir: s.install }));
+    const ran = await c.request('tools/call', { name: 'test' });
+    assert.ok(!ran.result.isError, JSON.stringify(ran));
+    assert.ok(fs.existsSync(path.join(s.install, 'demo-mcp', 'idle-server.js')));
+    const marker = JSON.parse(fs.readFileSync(path.join(s.install, 'demo-mcp', '.mcpa-extra.json'), 'utf8'));
+    assert.equal(marker.name, 'demo');
+    assert.equal(fs.readdirSync(s.install).filter(n => n.startsWith('.')).length, 0, 'no leftovers');
+    assert.equal(fs.readFileSync(s.events, 'utf8').trim().split('\n').length, 1);
+    await c.close();
+    // installed now: a new bridge starts the local copy without downloading again
+    fs.rmSync(path.join(s.dir, 'pkg.zip'));
+    c = client(s.opts, []);
+    await c.request('initialize', init);
+    assert.ok(!(await c.request('tools/call', { name: 'test' })).result.isError);
+  } finally { await c.close(); }
+});
+test('extras: a checksum mismatch installs nothing and reports the error', async () => {
+  const s = extrasSetup('0'.repeat(64));
+  fs.writeFileSync(s.config, JSON.stringify({ installDir: s.install }));
+  const c = client(s.opts, []);
+  try {
+    await c.request('initialize', init);
+    const r = await c.request('tools/call', { name: 'test' });
+    assert.equal(r.result.isError, true);
+    assert.match(r.result.content[0].text, /checksum mismatch/);
+    assert.ok(!fs.existsSync(path.join(s.install, 'demo-mcp')));
+    assert.ok(!fs.existsSync(s.events));
+  } finally { await c.close(); }
+});
+test('extras: not installed and no shipped metadata answers discovery without downloading', async () => {
+  const s = extrasSetup();
+  const opts = s.opts.filter((v, i, a) => v !== '--seed' && a[i - 1] !== '--seed');
+  fs.writeFileSync(s.config, JSON.stringify({ installDir: s.install }));
+  const c = client(opts, []);
+  try {
+    assert.ok((await c.request('initialize', init)).result.capabilities.tools);
+    assert.deepEqual((await c.request('tools/list')).result.tools, []);
+    assert.ok(!fs.existsSync(path.join(s.install, 'demo-mcp')));
+  } finally { await c.close(); }
+});
+test('extras: a slow download returns progress, continues in the background, then runs', async () => {
+  const s = extrasSetup();
+  const zip = fs.readFileSync(path.join(s.dir, 'pkg.zip'));
+  const http = require('node:http');
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Length': zip.length });
+    res.write(zip.subarray(0, 10));
+    setTimeout(() => res.end(zip.subarray(10)), 1800);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const catalog = JSON.parse(fs.readFileSync(path.join(s.dir, 'catalog.json'), 'utf8'));
+  catalog.baseUrl = `http://127.0.0.1:${server.address().port}/`;
+  fs.writeFileSync(path.join(s.dir, 'catalog.json'), JSON.stringify(catalog));
+  fs.writeFileSync(s.config, JSON.stringify({ installDir: s.install }));
+  const c = client(s.opts, [], { MCPA_EXTRAS_WAIT_SECONDS: '1' });
+  try {
+    await c.request('initialize', init);
+    const first = await c.request('tools/call', { name: 'test' });
+    assert.equal(first.result.isError, true);
+    assert.match(first.result.content[0].text, /being downloaded/);
+    await delay(1500);
+    const second = await c.request('tools/call', { name: 'test' });
+    assert.ok(!second.result.isError, JSON.stringify(second));
+  } finally { await c.close(); server.close(); }
+});
